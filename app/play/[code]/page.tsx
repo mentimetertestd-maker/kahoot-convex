@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
 import { useMutation, useQuery } from "convex/react";
@@ -22,7 +22,7 @@ interface PlayerSession {
   nickname: string;
 }
 
-export default function PlayerRoomPage() {
+function PlayerRoomContent() {
   const params = useParams<{ code: string }>();
   const code = params.code;
 
@@ -260,5 +260,19 @@ export default function PlayerRoomPage() {
         )}
       </main>
     </div>
+  );
+}
+
+export default function PlayerRoomPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="min-h-screen bg-[#46178F] text-white flex items-center justify-center font-bold">
+          로딩 중...
+        </div>
+      }
+    >
+      <PlayerRoomContent />
+    </Suspense>
   );
 }
