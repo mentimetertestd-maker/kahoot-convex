@@ -4,7 +4,7 @@ import { Suspense, useEffect, useRef, useState } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
 import { useMutation, useQuery } from "convex/react";
-import { CheckCircle2, Clock, Loader2, Trophy, XCircle } from "lucide-react";
+import { Check, CheckCircle2, Clock, Loader2, Trophy, XCircle } from "lucide-react";
 import { api } from "@/convex/_generated/api";
 import { Id } from "@/convex/_generated/dataModel";
 
@@ -28,16 +28,20 @@ function PlayerRoomContent() {
 
   const [session, setSession] = useState<PlayerSession | null>(null);
   const [loadedSession, setLoadedSession] = useState(false);
+  const [selectedIndices, setSelectedIndices] = useState<number[]>([]);
+  const [hasSubmittedLocal, setHasSubmittedLocal] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const [timeLeft, setTimeLeft] = useState(0);
+  const [submitError, setSubmitError] = useState("");
+  const [timeLeft, setTimeLeft] = useState<number | null>(null);
 
-  // Measure client elapsed time from the exact moment the question renders
-  const questionRenderTimeRef = useRef<number>(0);
+  const questionRenderedAtRef = useRef<number>(0);
   const lastQuestionIdRef = useRef<string | null>(null);
 
   useEffect(() => {
     try {
-      const raw = window.sessionStorage.getItem(`kahoot_convex_player_${code}`);
+      const raw =
+        window.localStorage.getItem(`kahoot_convex_player_${code}`) ||
+        window.sessionStorage.getItem(`kahoot_convex_player_${code}`);
       if (raw) {
         setSession(JSON.parse(raw) as PlayerSession);
       }
@@ -54,38 +58,42 @@ function PlayerRoomContent() {
   );
   const submitAnswer = useMutation(api.quiz.submitAnswer);
 
-  // Reset render timestamp when a new question starts
-  useEffect(() => {
-    const qId = playerView?.question?._id ?? null;
-    if (playerView?.room.status === "question" && qId && lastQuestionIdRef.current !== qId) {
-      lastQuestionIdRef.current = qId;
-      questionRenderTimeRef.current = performance.now();
-    }
-  }, [playerView?.room.status, playerView?.question?._id]);
+  // Reset local state & record render timestamp on each new question
+  const currentQId = playerView?.question?._id ?? null;
+  const currentStatus = playerView?.room.status ?? null;
+  const currentLimitSec = playerView?.question?.timeLimitSec ?? 20;
 
-  // Countdown timer synced to questionStartedAt
   useEffect(() => {
-    if (!playerView || playerView.room.status !== "question" || !playerView.question) {
-      return;
+    if (currentStatus === "question" && currentQId && lastQuestionIdRef.current !== currentQId) {
+      lastQuestionIdRef.current = currentQId;
+      questionRenderedAtRef.current = performance.now();
+      setSelectedIndices([]);
+      setHasSubmittedLocal(false);
+      setSubmitError("");
+      setTimeLeft(currentLimitSec);
     }
-    const startedAt = playerView.room.questionStartedAt ?? Date.now();
-    const limitSec = playerView.question.timeLimitSec;
+  }, [currentStatus, currentQId, currentLimitSec]);
+
+  // Monotonic client countdown based on questionRenderedAtRef (immune to client-server clock skew)
+  useEffect(() => {
+    if (currentStatus !== "question" || !currentQId) return;
 
     const tick = () => {
-      const elapsedSec = (Date.now() - startedAt) / 1000;
-      setTimeLeft(Math.max(0, Math.ceil(limitSec - elapsedSec)));
+      const elapsedSec = (performance.now() - questionRenderedAtRef.current) / 1000;
+      setTimeLeft(Math.max(0, Math.ceil(currentLimitSec - elapsedSec)));
     };
     tick();
     const timer = setInterval(tick, 200);
     return () => clearInterval(timer);
-  }, [playerView]);
+  }, [currentStatus, currentQId, currentLimitSec]);
 
-  const handleSelectOption = async (selectedIndex: number) => {
+  const submitIndices = async (indices: number[]) => {
     if (
       !session ||
       !playerView?.question ||
       playerView.room.status !== "question" ||
       playerView.hasAnsweredCurrent ||
+      hasSubmittedLocal ||
       submitting
     ) {
       return;
@@ -93,20 +101,51 @@ function PlayerRoomContent() {
 
     const clientResponseTimeMs = Math.max(
       0,
-      Math.round(performance.now() - questionRenderTimeRef.current)
+      Math.round(
+        questionRenderedAtRef.current > 0
+          ? performance.now() - questionRenderedAtRef.current
+          : 0
+      )
     );
 
+    setSubmitError("");
     setSubmitting(true);
     try {
       await submitAnswer({
         roomId: session.roomId,
         questionId: playerView.question._id,
         playerId: session.playerId,
-        selectedIndex,
+        selectedIndices: indices,
+        selectedIndex: indices[0],
         clientResponseTimeMs,
       });
+      setHasSubmittedLocal(true);
+    } catch (err) {
+      setSubmitError(err instanceof Error ? err.message : "제출 중 오류가 발생했습니다.");
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleOptionClick = (idx: number) => {
+    if (
+      !playerView?.question ||
+      playerView.room.status !== "question" ||
+      playerView.hasAnsweredCurrent ||
+      hasSubmittedLocal ||
+      submitting
+    ) {
+      return;
+    }
+
+    const qType = playerView.question.questionType ?? "single";
+    if (qType === "single") {
+      setSelectedIndices([idx]);
+      void submitIndices([idx]);
+    } else {
+      setSelectedIndices((prev) =>
+        prev.includes(idx) ? prev.filter((i) => i !== idx) : [...prev, idx].sort((a, b) => a - b)
+      );
     }
   };
 
@@ -153,6 +192,8 @@ function PlayerRoomContent() {
   }
 
   const { room, player, question, hasAnsweredCurrent, myRank } = playerView;
+  const isAnswered = hasAnsweredCurrent || hasSubmittedLocal;
+  const isMulti = question?.questionType === "multi";
 
   return (
     <div className="min-h-screen bg-[#46178F] text-white flex flex-col">
@@ -172,43 +213,75 @@ function PlayerRoomContent() {
           </div>
         )}
 
-        {room.status === "question" && question && !hasAnsweredCurrent && (
+        {room.status === "question" && question && !isAnswered && (
           <div className="flex-1 flex flex-col gap-4">
             <div className="flex items-center justify-between">
-              <span className="text-sm font-bold text-white/80">
+              <span className="text-sm font-bold text-white/85">
                 문제 {question.orderIndex + 1}
               </span>
               <span className="inline-flex items-center gap-1.5 rounded-full bg-white text-[#46178F] px-4 py-1.5 text-base font-black">
                 <Clock className="h-4 w-4" />
-                {timeLeft}s
+                {timeLeft ?? question.timeLimitSec}s
               </span>
             </div>
 
-            <div className="rounded-2xl bg-white text-slate-900 p-4 text-center font-extrabold shadow">
-              {question.prompt}
+            {submitError && (
+              <div className="rounded-xl bg-red-500/90 px-4 py-2.5 text-center text-xs font-extrabold text-white shadow">
+                {submitError}
+              </div>
+            )}
+
+            <div className="rounded-2xl bg-white text-slate-900 p-4 text-center font-extrabold shadow space-y-1.5">
+              <p>{question.prompt}</p>
+              {isMulti && (
+                <p className="inline-block rounded-full bg-purple-100 px-3 py-0.5 text-xs font-black text-[#46178F]">
+                  복수 정답 가능 — 모두 고른 뒤 제출하세요
+                </p>
+              )}
             </div>
 
             <div className="flex-1 grid grid-cols-2 gap-3">
               {question.options.map((opt, idx) => {
                 const btn = OPTION_BUTTONS[idx % OPTION_BUTTONS.length];
+                const isSelected = selectedIndices.includes(idx);
                 return (
                   <button
                     key={idx}
                     type="button"
-                    disabled={submitting || timeLeft <= 0}
-                    onClick={() => handleSelectOption(idx)}
-                    className={`${btn.bg} rounded-2xl p-4 flex flex-col items-center justify-center gap-2 shadow-xl active:scale-95 disabled:opacity-60 transition cursor-pointer`}
+                    disabled={submitting}
+                    onClick={() => handleOptionClick(idx)}
+                    className={`relative ${btn.bg} rounded-2xl p-4 flex flex-col items-center justify-center gap-2 shadow-xl active:scale-95 disabled:opacity-60 transition cursor-pointer ${
+                      isSelected ? "ring-4 ring-white scale-[0.98]" : ""
+                    }`}
                   >
+                    {isMulti && isSelected && (
+                      <span className="absolute top-2.5 right-2.5 flex h-6 w-6 items-center justify-center rounded-full bg-white text-[#46178F] shadow">
+                        <Check className="h-4 w-4 stroke-[3]" />
+                      </span>
+                    )}
                     <span className="text-4xl font-black">{btn.shape}</span>
                     <span className="text-sm font-bold line-clamp-2">{opt}</span>
                   </button>
                 );
               })}
             </div>
+
+            {isMulti && (
+              <button
+                type="button"
+                disabled={submitting || selectedIndices.length === 0}
+                onClick={() => void submitIndices(selectedIndices)}
+                className="w-full rounded-2xl bg-white py-4 text-base font-black text-[#46178F] shadow-xl hover:bg-white/95 disabled:opacity-40 transition cursor-pointer"
+              >
+                {submitting
+                  ? "제출 중..."
+                  : `제출하기 (${selectedIndices.length}개 선택됨)`}
+              </button>
+            )}
           </div>
         )}
 
-        {room.status === "question" && hasAnsweredCurrent && (
+        {room.status === "question" && isAnswered && (
           <div className="flex-1 flex flex-col items-center justify-center text-center gap-4">
             <Loader2 className="h-12 w-12 animate-spin text-white" />
             <h2 className="text-2xl font-black">제출 완료!</h2>

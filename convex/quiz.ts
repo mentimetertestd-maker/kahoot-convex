@@ -1,70 +1,245 @@
 import { v } from "convex/values";
-import { mutation, query } from "./_generated/server";
+import { mutation, query, MutationCtx } from "./_generated/server";
+import { Id } from "./_generated/dataModel";
+
+const quizQuestionInput = v.object({
+  prompt: v.string(),
+  options: v.array(v.string()),
+  questionType: v.optional(v.union(v.literal("single"), v.literal("multi"))),
+  correctIndex: v.optional(v.number()),
+  correctIndices: v.optional(v.array(v.number())),
+  timeLimitSec: v.number(),
+});
+
+function normalizeQuestion(q: {
+  prompt: string;
+  options: string[];
+  questionType?: "single" | "multi";
+  correctIndex?: number;
+  correctIndices?: number[];
+  timeLimitSec: number;
+}) {
+  const questionType = q.questionType ?? "single";
+  const rawIndices =
+    q.correctIndices && q.correctIndices.length > 0
+      ? q.correctIndices
+      : [q.correctIndex ?? 0];
+  const uniqueSorted = Array.from(new Set(rawIndices)).sort((a, b) => a - b);
+  return {
+    prompt: q.prompt,
+    options: q.options,
+    questionType,
+    correctIndices: questionType === "single" ? [uniqueSorted[0] ?? 0] : uniqueSorted,
+    timeLimitSec: q.timeLimitSec,
+  };
+}
+
+async function generateUniqueCode(ctx: MutationCtx): Promise<string> {
+  for (let attempt = 0; attempt < 15; attempt++) {
+    const candidate = Math.floor(100000 + Math.random() * 900000).toString();
+    const existing = await ctx.db
+      .query("rooms")
+      .withIndex("by_code", (q) => q.eq("code", candidate))
+      .first();
+    if (!existing) return candidate;
+  }
+  return Math.floor(100000 + Math.random() * 900000).toString();
+}
+
+/* =========================
+ * Admin Quiz CRUD & Rooms
+ * ========================= */
+
+export const listQuizzes = query({
+  args: {},
+  handler: async (ctx) => {
+    return await ctx.db.query("quizzes").withIndex("by_createdAt").order("desc").collect();
+  },
+});
+
+export const createQuiz = mutation({
+  args: {
+    title: v.string(),
+    questions: v.array(quizQuestionInput),
+  },
+  handler: async (ctx, args) => {
+    if (!args.title.trim()) throw new Error("퀴즈 제목을 입력해주세요.");
+    if (args.questions.length === 0) throw new Error("최소 1개 이상의 문제가 필요합니다.");
+
+    const now = Date.now();
+    const normalized = args.questions.map(normalizeQuestion);
+    const quizId = await ctx.db.insert("quizzes", {
+      title: args.title.trim(),
+      questions: normalized,
+      createdAt: now,
+      updatedAt: now,
+    });
+    return quizId;
+  },
+});
+
+export const updateQuiz = mutation({
+  args: {
+    quizId: v.id("quizzes"),
+    title: v.string(),
+    questions: v.array(quizQuestionInput),
+  },
+  handler: async (ctx, args) => {
+    const existing = await ctx.db.get(args.quizId);
+    if (!existing) throw new Error("퀴즈를 찾을 수 없습니다.");
+    if (!args.title.trim()) throw new Error("퀴즈 제목을 입력해주세요.");
+    if (args.questions.length === 0) throw new Error("최소 1개 이상의 문제가 필요합니다.");
+
+    await ctx.db.patch(args.quizId, {
+      title: args.title.trim(),
+      questions: args.questions.map(normalizeQuestion),
+      updatedAt: Date.now(),
+    });
+  },
+});
+
+export const deleteQuiz = mutation({
+  args: { quizId: v.id("quizzes") },
+  handler: async (ctx, args) => {
+    await ctx.db.delete(args.quizId);
+  },
+});
+
+export const seedSampleQuizzes = mutation({
+  args: {},
+  handler: async (ctx) => {
+    const now = Date.now();
+    const samples = [
+      {
+        title: "상식 & IT 스피드 퀴즈 (샘플 1)",
+        questions: [
+          {
+            prompt: "HTTP 상태 코드 중 'Too Many Requests'를 의미하는 코드는?",
+            options: ["401", "403", "429", "502"],
+            questionType: "single" as const,
+            correctIndices: [2],
+            timeLimitSec: 20,
+          },
+          {
+            prompt: "다음 중 JavaScript 런타임/프레임워크에 해당하는 것을 모두 고르세요. (복수 정답)",
+            options: ["Next.js", "PostgreSQL", "Node.js", "Docker"],
+            questionType: "multi" as const,
+            correctIndices: [0, 2],
+            timeLimitSec: 30,
+          },
+        ],
+      },
+      {
+        title: "한국 상식 & 과학 퀴즈 (샘플 2)",
+        questions: [
+          {
+            prompt: "대한민국의 수도는?",
+            options: ["부산", "서울", "대구", "인천"],
+            questionType: "single" as const,
+            correctIndices: [1],
+            timeLimitSec: 10,
+          },
+          {
+            prompt: "태양계에서 암석형 행성(지구형 행성)을 모두 고르세요. (복수 정답)",
+            options: ["수성", "목성", "화성", "토성"],
+            questionType: "multi" as const,
+            correctIndices: [0, 2],
+            timeLimitSec: 20,
+          },
+        ],
+      },
+    ];
+
+    for (const s of samples) {
+      await ctx.db.insert("quizzes", {
+        title: s.title,
+        questions: s.questions,
+        createdAt: now,
+        updatedAt: now,
+      });
+    }
+    return samples.length;
+  },
+});
+
+export const listActiveRooms = query({
+  args: {},
+  handler: async (ctx) => {
+    const rooms = await ctx.db
+      .query("rooms")
+      .withIndex("by_createdAt")
+      .order("desc")
+      .take(15);
+    return rooms.filter((r) => r.status !== "finished");
+  },
+});
+
+async function createRoomInternal(
+  ctx: MutationCtx,
+  title: string,
+  questions: ReturnType<typeof normalizeQuestion>[],
+  quizId?: Id<"quizzes">
+) {
+  const code = await generateUniqueCode(ctx);
+  const roomId = await ctx.db.insert("rooms", {
+    code,
+    quizId,
+    title,
+    status: "lobby",
+    currentQuestionIndex: 0,
+    createdAt: Date.now(),
+  });
+
+  for (let i = 0; i < questions.length; i++) {
+    const q = questions[i];
+    await ctx.db.insert("questions", {
+      roomId,
+      orderIndex: i,
+      prompt: q.prompt,
+      options: q.options,
+      questionType: q.questionType,
+      correctIndex: q.correctIndices[0] ?? 0,
+      correctIndices: q.correctIndices,
+      timeLimitSec: q.timeLimitSec,
+    });
+  }
+
+  return { roomId, code };
+}
+
+export const createRoomFromQuiz = mutation({
+  args: { quizId: v.id("quizzes") },
+  handler: async (ctx, args) => {
+    const quiz = await ctx.db.get(args.quizId);
+    if (!quiz) throw new Error("퀴즈를 찾을 수 없습니다.");
+    return await createRoomInternal(ctx, quiz.title, quiz.questions, quiz._id);
+  },
+});
 
 /**
- * Create a new quiz room with questions and a 6-digit PIN code.
+ * Direct room creation (backward compatible with /host quick builder).
  */
 export const createRoom = mutation({
   args: {
     title: v.string(),
-    questions: v.array(
-      v.object({
-        prompt: v.string(),
-        options: v.array(v.string()),
-        correctIndex: v.number(),
-        timeLimitSec: v.number(),
-      })
-    ),
+    questions: v.array(quizQuestionInput),
   },
   handler: async (ctx, args) => {
     if (args.questions.length === 0) {
       throw new Error("최소 1개 이상의 문제가 필요합니다.");
     }
-
-    // Generate unique 6-digit code
-    let code = "";
-    for (let attempt = 0; attempt < 10; attempt++) {
-      const candidate = Math.floor(100000 + Math.random() * 900000).toString();
-      const existing = await ctx.db
-        .query("rooms")
-        .withIndex("by_code", (q) => q.eq("code", candidate))
-        .first();
-      if (!existing) {
-        code = candidate;
-        break;
-      }
-    }
-    if (!code) {
-      code = Math.floor(100000 + Math.random() * 900000).toString();
-    }
-
-    const roomId = await ctx.db.insert("rooms", {
-      code,
-      title: args.title,
-      status: "lobby",
-      currentQuestionIndex: 0,
-      createdAt: Date.now(),
-    });
-
-    for (let i = 0; i < args.questions.length; i++) {
-      const q = args.questions[i];
-      await ctx.db.insert("questions", {
-        roomId,
-        orderIndex: i,
-        prompt: q.prompt,
-        options: q.options,
-        correctIndex: q.correctIndex,
-        timeLimitSec: q.timeLimitSec,
-      });
-    }
-
-    return { roomId, code };
+    return await createRoomInternal(
+      ctx,
+      args.title.trim() || "실시간 퀴즈",
+      args.questions.map(normalizeQuestion)
+    );
   },
 });
 
-/**
- * Join an existing room by 6-digit code + nickname.
- */
+/* =========================
+ * Live Gameplay Functions
+ * ========================= */
+
 export const joinRoom = mutation({
   args: {
     code: v.string(),
@@ -100,9 +275,6 @@ export const joinRoom = mutation({
   },
 });
 
-/**
- * Host controls: advance game state (lobby -> question -> revealed -> leaderboard -> next question -> finished).
- */
 export const updateRoomState = mutation({
   args: {
     roomId: v.id("rooms"),
@@ -139,23 +311,23 @@ export const updateRoomState = mutation({
 });
 
 /**
- * Player submits an answer.
+ * Player submits an answer (supports both single and multi-select).
  * OCC-safe: NEVER patches `rooms`; only inserts into `answers` and patches the single `player` doc.
- * Fair speed-based scoring: uses client-measured elapsed ms from question render to button click,
- * validated against the question's timeLimitSec on the server.
  */
 export const submitAnswer = mutation({
   args: {
     roomId: v.id("rooms"),
     questionId: v.id("questions"),
     playerId: v.id("players"),
-    selectedIndex: v.number(),
+    selectedIndex: v.optional(v.number()),
+    selectedIndices: v.optional(v.array(v.number())),
     clientResponseTimeMs: v.number(),
   },
   handler: async (ctx, args) => {
     const room = await ctx.db.get(args.roomId);
-    if (!room || room.status !== "question") {
-      throw new Error("현재 응답 가능한 상태가 아닙니다.");
+    if (!room) throw new Error("방을 찾을 수 없습니다.");
+    if (room.status !== "question") {
+      throw new Error("현재 응답 가능한 시간이 아닙니다.");
     }
 
     const question = await ctx.db.get(args.questionId);
@@ -180,30 +352,32 @@ export const submitAnswer = mutation({
       return { alreadySubmitted: true, pointsAwarded: existing.pointsAwarded };
     }
 
+    const submittedRaw =
+      args.selectedIndices && args.selectedIndices.length > 0
+        ? args.selectedIndices
+        : args.selectedIndex !== undefined
+        ? [args.selectedIndex]
+        : [];
+    const submittedSorted = Array.from(new Set(submittedRaw)).sort((a, b) => a - b);
+
+    const expectedRaw =
+      question.correctIndices && question.correctIndices.length > 0
+        ? question.correctIndices
+        : [question.correctIndex ?? 0];
+    const expectedSorted = Array.from(new Set(expectedRaw)).sort((a, b) => a - b);
+
     const timeLimitMs = question.timeLimitSec * 1000;
-    // Allow 2s network/render grace but reject obviously invalid negative/expired submissions
-    if (args.clientResponseTimeMs < 0 || args.clientResponseTimeMs > timeLimitMs + 2000) {
-      await ctx.db.insert("answers", {
-        roomId: args.roomId,
-        questionId: args.questionId,
-        playerId: args.playerId,
-        selectedIndex: args.selectedIndex,
-        responseTimeMs: timeLimitMs,
-        pointsAwarded: 0,
-        isCorrect: false,
-        createdAt: Date.now(),
-      });
-      await ctx.db.patch(args.playerId, {
-        lastCorrect: false,
-        lastPoints: 0,
-      });
-      return { alreadySubmitted: false, pointsAwarded: 0 };
-    }
+    const isWithinTime =
+      args.clientResponseTimeMs >= 0 && args.clientResponseTimeMs <= timeLimitMs + 5000;
 
+    const isExactMatch =
+      submittedSorted.length === expectedSorted.length &&
+      submittedSorted.every((val, idx) => val === expectedSorted[idx]);
+
+    const isCorrect = isWithinTime && isExactMatch;
     const clampedMs = Math.max(0, Math.min(args.clientResponseTimeMs, timeLimitMs));
-    const isCorrect = args.selectedIndex === question.correctIndex;
 
-    // Base 1,000 points + up to 500 speed bonus points for fast answers
+    // Base 1,000 points + up to 500 speed bonus points
     const pointsAwarded = isCorrect
       ? Math.round(1000 + 500 * (1 - clampedMs / timeLimitMs))
       : 0;
@@ -212,7 +386,8 @@ export const submitAnswer = mutation({
       roomId: args.roomId,
       questionId: args.questionId,
       playerId: args.playerId,
-      selectedIndex: args.selectedIndex,
+      selectedIndex: submittedSorted[0] ?? -1,
+      selectedIndices: submittedSorted,
       responseTimeMs: clampedMs,
       pointsAwarded,
       isCorrect,
@@ -231,8 +406,8 @@ export const submitAnswer = mutation({
 
 /**
  * Player-only lightweight subscription:
- * Subscribes ONLY to the room state, the single current question (without correctIndex during play),
- * and the player's own record. Never subscribes to all players or all answers!
+ * Subscribes ONLY to `rooms` state, current `question` 1 doc (without correct answers until revealed),
+ * and the player's own 1 doc.
  */
 export const getPlayerView = query({
   args: {
@@ -265,7 +440,6 @@ export const getPlayerView = query({
     const canRevealAnswer =
       room.status === "revealed" || room.status === "leaderboard" || room.status === "finished";
 
-    // Compute my rank only when results/leaderboard are shown, using indexed score range query
     let myRank: number | null = null;
     if (canRevealAnswer) {
       const higherScorers = await ctx.db
@@ -276,6 +450,13 @@ export const getPlayerView = query({
         .collect();
       myRank = higherScorers.length + 1;
     }
+
+    const resolvedCorrectIndices =
+      currentQuestion?.correctIndices && currentQuestion.correctIndices.length > 0
+        ? currentQuestion.correctIndices
+        : currentQuestion?.correctIndex !== undefined
+        ? [currentQuestion.correctIndex]
+        : [];
 
     return {
       room: {
@@ -299,21 +480,34 @@ export const getPlayerView = query({
             orderIndex: currentQuestion.orderIndex,
             prompt: currentQuestion.prompt,
             options: currentQuestion.options,
+            questionType: currentQuestion.questionType ?? "single",
             timeLimitSec: currentQuestion.timeLimitSec,
-            // Anti-cheat: hide correctIndex until revealed
-            correctIndex: canRevealAnswer ? currentQuestion.correctIndex : undefined,
+            // Anti-cheat: hide correctIndex/correctIndices until revealed
+            correctIndex: canRevealAnswer ? resolvedCorrectIndices[0] : undefined,
+            correctIndices: canRevealAnswer ? resolvedCorrectIndices : undefined,
           }
         : null,
       hasAnsweredCurrent: Boolean(myAnswer),
-      mySelectedIndex: myAnswer?.selectedIndex ?? null,
+      mySelectedIndices:
+        myAnswer?.selectedIndices ??
+        (myAnswer?.selectedIndex !== undefined ? [myAnswer.selectedIndex] : []),
       myRank,
     };
   },
 });
 
+export const getRoomByCode = query({
+  args: { code: v.string() },
+  handler: async (ctx, args) => {
+    return await ctx.db
+      .query("rooms")
+      .withIndex("by_code", (q) => q.eq("code", args.code.trim()))
+      .first();
+  },
+});
+
 /**
- * Host-only full dashboard subscription:
- * Subscribes to room, all questions, full player leaderboard, and current question answer counts/distribution.
+ * Host-only full dashboard subscription.
  */
 export const getHostView = query({
   args: {
@@ -349,8 +543,16 @@ export const getHostView = query({
 
       answerCount = currentAnswers.length;
       for (const ans of currentAnswers) {
-        if (ans.selectedIndex >= 0 && ans.selectedIndex < distribution.length) {
-          distribution[ans.selectedIndex] += 1;
+        const indices =
+          ans.selectedIndices && ans.selectedIndices.length > 0
+            ? ans.selectedIndices
+            : ans.selectedIndex !== undefined && ans.selectedIndex >= 0
+            ? [ans.selectedIndex]
+            : [];
+        for (const idx of indices) {
+          if (idx >= 0 && idx < distribution.length) {
+            distribution[idx] += 1;
+          }
         }
       }
     }

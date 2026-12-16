@@ -33,15 +33,14 @@ export function JoinRoomForm({ initialCode = "" }: { initialCode?: string }) {
     setJoining(true);
     try {
       const res = await joinRoom({ code: cleanCode, nickname: cleanNick });
-      window.sessionStorage.setItem(
-        `kahoot_convex_player_${res.code}`,
-        JSON.stringify({
-          roomId: res.roomId,
-          playerId: res.playerId,
-          code: res.code,
-          nickname: cleanNick,
-        })
-      );
+      const payload = JSON.stringify({
+        roomId: res.roomId,
+        playerId: res.playerId,
+        code: res.code,
+        nickname: cleanNick,
+      });
+      window.localStorage.setItem(`kahoot_convex_player_${res.code}`, payload);
+      window.sessionStorage.setItem(`kahoot_convex_player_${res.code}`, payload);
       router.push(`/play/${res.code}`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "입장에 실패했습니다.");
