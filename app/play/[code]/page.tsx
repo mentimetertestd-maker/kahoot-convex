@@ -305,8 +305,10 @@ function PlayerRoomContent() {
   if (playerView === null) {
     return (
       <div className="min-h-[100dvh] bg-[#46178F] text-white flex flex-col items-center justify-center p-4 text-center gap-4">
-        <h1 className="text-2xl font-black">방을 찾을 수 없습니다</h1>
-        <Link href="/play" className="rounded-xl bg-white px-6 py-3 text-sm font-black text-[#46178F]">
+        <XCircle className="h-14 w-14 text-amber-300" />
+        <h1 className="text-2xl font-black">진행자에 의해 방이 종료되었습니다.</h1>
+        <p className="text-sm text-white/80">새 방 코드로 다시 입장하실 수 있습니다.</p>
+        <Link href="/play" className="rounded-xl bg-white px-6 py-3 text-sm font-black text-[#46178F] shadow">
           다른 방 입장하기
         </Link>
       </div>

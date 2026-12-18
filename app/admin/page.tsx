@@ -62,8 +62,12 @@ function AdminConsoleContent() {
   const deleteQuiz = useMutation(api.quiz.deleteQuiz);
   const seedSamples = useMutation(api.quiz.seedSampleQuizzes);
   const createRoomFromQuiz = useMutation(api.quiz.createRoomFromQuiz);
+  const closeRoom = useMutation(api.quiz.closeRoom);
+  const deleteRoom = useMutation(api.quiz.deleteRoom);
+  const deleteAllClosedRooms = useMutation(api.quiz.deleteAllClosedOrOldRooms);
   const generateUploadUrl = useMutation(api.quiz.generateUploadUrl);
   const [uploadingIdx, setUploadingIdx] = useState<number | null>(null);
+  const [roomFilter, setRoomFilter] = useState<"all" | "active" | "finished">("all");
 
   const [copiedLink, setCopiedLink] = useState(false);
   const [editorOpen, setEditorOpen] = useState(false);
@@ -416,32 +420,159 @@ function AdminConsoleContent() {
       </header>
 
       <main className="mx-auto max-w-5xl px-4 py-8 space-y-10">
-        {activeRooms && activeRooms.length > 0 && (
-          <section className="space-y-3">
-            <h2 className="text-lg font-extrabold flex items-center gap-2">
-              <Radio className="h-5 w-5 text-green-400 animate-pulse" />
-              진행 중인 방 ({activeRooms.length})
-            </h2>
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              {activeRooms.map((r) => (
-                <button
-                  key={r._id}
-                  type="button"
-                  onClick={() => router.push(`/host/${r.code}`)}
-                  className="flex items-center justify-between rounded-2xl bg-white/15 px-4 py-3 text-left hover:bg-white/25 transition cursor-pointer"
-                >
-                  <div>
-                    <p className="text-xs font-bold text-yellow-300">PIN: {r.code}</p>
-                    <p className="text-sm font-extrabold truncate max-w-[180px]">{r.title}</p>
+        {activeRooms && activeRooms.length > 0 && (() => {
+          const activeCount = activeRooms.filter((r) => r.status !== "finished").length;
+          const finishedCount = activeRooms.filter((r) => r.status === "finished").length;
+          const filteredRooms = activeRooms.filter((r) => {
+            if (roomFilter === "active") return r.status !== "finished";
+            if (roomFilter === "finished") return r.status === "finished";
+            return true;
+          });
+
+          const getStatusBadge = (st: string) => {
+            if (st === "lobby") {
+              return (
+                <span className="rounded-full bg-sky-400/25 px-2.5 py-0.5 text-[11px] font-black text-sky-200">
+                  대기 중
+                </span>
+              );
+            }
+            if (st === "finished") {
+              return (
+                <span className="rounded-full bg-slate-400/25 px-2.5 py-0.5 text-[11px] font-black text-slate-200">
+                  종료됨
+                </span>
+              );
+            }
+            return (
+              <span className="rounded-full bg-green-400/25 px-2.5 py-0.5 text-[11px] font-black text-green-200">
+                진행 중
+              </span>
+            );
+          };
+
+          return (
+            <section className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-3">
+                  <h2 className="text-lg font-extrabold flex items-center gap-2">
+                    <Radio className="h-5 w-5 text-green-400 animate-pulse" />
+                    방 관리 ({activeCount}개 진행 중 / {finishedCount}개 종료됨)
+                  </h2>
+                  <div className="flex items-center gap-1 rounded-xl bg-black/25 p-1 text-xs font-bold">
+                    <button
+                      type="button"
+                      onClick={() => setRoomFilter("all")}
+                      className={`rounded-lg px-2.5 py-1 cursor-pointer ${
+                        roomFilter === "all" ? "bg-white text-[#46178F]" : "text-white/75"
+                      }`}
+                    >
+                      전체
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setRoomFilter("active")}
+                      className={`rounded-lg px-2.5 py-1 cursor-pointer ${
+                        roomFilter === "active" ? "bg-white text-[#46178F]" : "text-white/75"
+                      }`}
+                    >
+                      진행 중
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setRoomFilter("finished")}
+                      className={`rounded-lg px-2.5 py-1 cursor-pointer ${
+                        roomFilter === "finished" ? "bg-white text-[#46178F]" : "text-white/75"
+                      }`}
+                    >
+                      종료됨
+                    </button>
                   </div>
-                  <span className="rounded-lg bg-black/25 px-2.5 py-1 text-xs font-bold uppercase">
-                    {r.status}
-                  </span>
-                </button>
-              ))}
-            </div>
-          </section>
-        )}
+                </div>
+
+                {finishedCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (window.confirm(`종료된 방 ${finishedCount}개를 모두 완전 삭제할까요?`)) {
+                        void deleteAllClosedRooms({});
+                      }
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-red-500/85 px-3.5 py-2 text-xs font-black text-white hover:bg-red-500 shadow cursor-pointer"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    종료된 방 모두 삭제 ({finishedCount})
+                  </button>
+                )}
+              </div>
+
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                {filteredRooms.map((r) => {
+                  const createdLabel = new Date(r.createdAt).toLocaleString("ko-KR", {
+                    month: "2-digit",
+                    day: "2-digit",
+                    hour: "2-digit",
+                    minute: "2-digit",
+                  });
+                  return (
+                    <div
+                      key={r._id}
+                      className="rounded-2xl bg-white/15 p-4 backdrop-blur flex flex-col justify-between gap-3 border border-white/10"
+                    >
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-black text-yellow-300 tracking-wider">
+                            PIN: {r.code}
+                          </span>
+                          {getStatusBadge(r.status)}
+                        </div>
+                        <p className="text-sm font-extrabold truncate">{r.title}</p>
+                        <p className="text-xs text-white/75">
+                          인원 {r.playerCount}명 · {createdLabel}
+                        </p>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => router.push(`/host/${r.code}`)}
+                          className="flex-1 rounded-xl bg-white px-2.5 py-2 text-xs font-black text-[#46178F] hover:bg-white/90 cursor-pointer"
+                        >
+                          진행자 화면 열기
+                        </button>
+                        {r.status !== "finished" && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (window.confirm(`방(${r.code})을 종료할까요?`)) {
+                                void closeRoom({ roomId: r._id });
+                              }
+                            }}
+                            className="rounded-xl bg-amber-400 px-2.5 py-2 text-xs font-black text-slate-900 hover:bg-amber-300 cursor-pointer"
+                          >
+                            방 종료
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (window.confirm(`방(${r.code})과 모든 응답 기록을 완전 삭제할까요?`)) {
+                              void deleteRoom({ roomId: r._id });
+                            }
+                          }}
+                          className="rounded-xl bg-red-500/90 px-2.5 py-2 text-xs font-black text-white hover:bg-red-500 cursor-pointer"
+                          title="방 삭제"
+                        >
+                          삭제
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+          );
+        })()}
 
         <section className="space-y-4">
           <h2 className="text-2xl font-extrabold flex items-center gap-2">

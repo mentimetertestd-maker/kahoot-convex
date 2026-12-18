@@ -325,8 +325,90 @@ export const listActiveRooms = query({
       .query("rooms")
       .withIndex("by_createdAt")
       .order("desc")
-      .take(15);
-    return rooms.filter((r) => r.status !== "finished");
+      .take(30);
+
+    return await Promise.all(
+      rooms.map(async (room) => {
+        const players = await ctx.db
+          .query("players")
+          .withIndex("by_roomId", (q) => q.eq("roomId", room._id))
+          .collect();
+        return {
+          _id: room._id,
+          code: room.code,
+          title: room.title,
+          status: room.status,
+          playerCount: players.length,
+          createdAt: room.createdAt,
+        };
+      })
+    );
+  },
+});
+
+async function deleteRoomCascade(ctx: MutationCtx, roomId: Id<"rooms">) {
+  const answers = await ctx.db
+    .query("answers")
+    .withIndex("by_roomId_questionId", (q) => q.eq("roomId", roomId))
+    .collect();
+  for (const a of answers) {
+    await ctx.db.delete(a._id);
+  }
+
+  const questions = await ctx.db
+    .query("questions")
+    .withIndex("by_roomId", (q) => q.eq("roomId", roomId))
+    .collect();
+  for (const q of questions) {
+    await ctx.db.delete(q._id);
+  }
+
+  const players = await ctx.db
+    .query("players")
+    .withIndex("by_roomId", (q) => q.eq("roomId", roomId))
+    .collect();
+  for (const p of players) {
+    await ctx.db.delete(p._id);
+  }
+
+  const existingRoom = await ctx.db.get(roomId);
+  if (existingRoom) {
+    await ctx.db.delete(roomId);
+  }
+}
+
+export const closeRoom = mutation({
+  args: { roomId: v.id("rooms") },
+  handler: async (ctx, args) => {
+    const room = await ctx.db.get(args.roomId);
+    if (!room) return;
+    await ctx.db.patch(args.roomId, { status: "finished" });
+  },
+});
+
+export const deleteRoom = mutation({
+  args: { roomId: v.id("rooms") },
+  handler: async (ctx, args) => {
+    await deleteRoomCascade(ctx, args.roomId);
+  },
+});
+
+export const deleteAllClosedOrOldRooms = mutation({
+  args: {},
+  handler: async (ctx) => {
+    const rooms = await ctx.db
+      .query("rooms")
+      .withIndex("by_createdAt")
+      .order("desc")
+      .collect();
+    let deletedCount = 0;
+    for (const room of rooms) {
+      if (room.status === "finished") {
+        await deleteRoomCascade(ctx, room._id);
+        deletedCount += 1;
+      }
+    }
+    return deletedCount;
   },
 });
 

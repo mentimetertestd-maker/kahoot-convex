@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useMutation, useQuery } from "convex/react";
 import { QRCodeSVG } from "qrcode.react";
 import {
@@ -13,6 +14,7 @@ import {
   Copy,
   Play,
   SkipForward,
+  Trash2,
   Trophy,
   Users,
   Volume2,
@@ -41,6 +43,7 @@ const TF_STYLES = [
 const ROW_HEIGHT = 72;
 
 export function HostRoomView({ roomId }: { roomId: Id<"rooms"> }) {
+  const router = useRouter();
   const [timeLeft, setTimeLeft] = useState(0);
   const [copiedLink, setCopiedLink] = useState(false);
   const [bgmMuted, setBgmMuted] = useState(false);
@@ -53,6 +56,7 @@ export function HostRoomView({ roomId }: { roomId: Id<"rooms"> }) {
   const prevPlayerCountRef = useRef<number>(0);
 
   const updateRoomState = useMutation(api.quiz.updateRoomState);
+  const deleteRoom = useMutation(api.quiz.deleteRoom);
   const hostView = useQuery(api.quiz.getHostView, { roomId });
 
   // Subscribe to Web Audio state & unlock on first interaction
@@ -265,6 +269,19 @@ export function HostRoomView({ roomId }: { roomId: Id<"rooms"> }) {
                 aria-label="BGM 볼륨"
               />
             </div>
+            <button
+              type="button"
+              onClick={async () => {
+                if (!window.confirm("이 방을 종료하고 모든 기록을 삭제할까요?")) return;
+                await deleteRoom({ roomId });
+                router.push("/admin");
+              }}
+              className="inline-flex items-center gap-1 rounded-full bg-red-500/85 px-3 py-1.5 text-xs font-black text-white hover:bg-red-500 transition cursor-pointer"
+              title="방 종료 & 삭제"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">방 종료 &amp; 삭제</span>
+            </button>
           </div>
         </div>
       </header>
