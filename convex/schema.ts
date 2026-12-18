@@ -19,6 +19,8 @@ export default defineSchema({
         questionType: questionTypeValidator,
         correctIndices: v.array(v.number()),
         acceptedAnswers: v.optional(v.array(v.string())),
+        imageStorageId: v.optional(v.id("_storage")),
+        imageUrl: v.optional(v.string()),
         timeLimitSec: v.number(),
         points: v.optional(v.number()),
       })
@@ -55,6 +57,8 @@ export default defineSchema({
     correctIndex: v.optional(v.number()), // backward-compat
     correctIndices: v.optional(v.array(v.number())),
     acceptedAnswers: v.optional(v.array(v.string())),
+    imageStorageId: v.optional(v.id("_storage")),
+    imageUrl: v.optional(v.string()),
     timeLimitSec: v.number(),
     points: v.optional(v.number()), // 0, 100, 200, 300, 400, 500
   }).index("by_roomId", ["roomId", "orderIndex"]),
@@ -62,7 +66,9 @@ export default defineSchema({
   players: defineTable({
     roomId: v.id("rooms"),
     nickname: v.string(),
+    avatar: v.optional(v.string()),
     score: v.number(),
+    streak: v.optional(v.number()),
     lastCorrect: v.optional(v.boolean()),
     lastPoints: v.optional(v.number()),
     previousRank: v.optional(v.number()),

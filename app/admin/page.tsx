@@ -7,6 +7,7 @@ import {
   Check,
   CheckCircle2,
   Download,
+  Image as ImageIcon,
   KeyRound,
   Pencil,
   Play,
@@ -29,6 +30,9 @@ interface DraftQuestion {
   questionType: QuestionType;
   correctIndices: number[];
   acceptedAnswersText: string;
+  imageStorageId?: Id<"_storage">;
+  imageUrl?: string;
+  previewUrl?: string;
   timeLimitSec: number;
   points: number;
 }
@@ -39,6 +43,8 @@ const createEmptyQuestion = (): DraftQuestion => ({
   questionType: "single",
   correctIndices: [0],
   acceptedAnswersText: "",
+  imageUrl: "",
+  previewUrl: "",
   timeLimitSec: 20,
   points: 500,
 });
@@ -56,6 +62,8 @@ function AdminConsoleContent() {
   const deleteQuiz = useMutation(api.quiz.deleteQuiz);
   const seedSamples = useMutation(api.quiz.seedSampleQuizzes);
   const createRoomFromQuiz = useMutation(api.quiz.createRoomFromQuiz);
+  const generateUploadUrl = useMutation(api.quiz.generateUploadUrl);
+  const [uploadingIdx, setUploadingIdx] = useState<number | null>(null);
 
   const [copiedLink, setCopiedLink] = useState(false);
   const [editorOpen, setEditorOpen] = useState(false);
@@ -96,6 +104,9 @@ function AdminConsoleContent() {
         questionType: q.questionType,
         correctIndices: [...q.correctIndices],
         acceptedAnswersText: (q.acceptedAnswers ?? []).join(", "),
+        imageStorageId: q.imageStorageId,
+        imageUrl: q.imageUrl || "",
+        previewUrl: q.resolvedImageUrl || q.imageUrl || "",
         timeLimitSec: q.timeLimitSec,
         points: q.points ?? 500,
       }))
@@ -164,6 +175,34 @@ function AdminConsoleContent() {
     );
   };
 
+  const handleFileUpload = async (qIdx: number, file: File | undefined) => {
+    if (!file) return;
+    setError("");
+    setUploadingIdx(qIdx);
+    try {
+      const uploadUrl = await generateUploadUrl({});
+      const res = await fetch(uploadUrl, {
+        method: "POST",
+        headers: { "Content-Type": file.type || "application/octet-stream" },
+        body: file,
+      });
+      if (!res.ok) throw new Error("이미지 업로드에 실패했습니다.");
+      const { storageId } = (await res.json()) as { storageId: Id<"_storage"> };
+      const localPreview = URL.createObjectURL(file);
+      setQuestions((prev) =>
+        prev.map((item, i) =>
+          i === qIdx
+            ? { ...item, imageStorageId: storageId, imageUrl: "", previewUrl: localPreview }
+            : item
+        )
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "이미지 업로드 중 오류가 발생했습니다.");
+    } finally {
+      setUploadingIdx(null);
+    }
+  };
+
   const handleSaveQuiz = async (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
@@ -195,6 +234,8 @@ function AdminConsoleContent() {
           questionType: q.questionType,
           correctIndices: [],
           acceptedAnswers: accepted,
+          imageStorageId: q.imageStorageId,
+          imageUrl: q.imageUrl?.trim() || undefined,
           timeLimitSec: q.timeLimitSec,
           points: q.points,
         });
@@ -210,6 +251,8 @@ function AdminConsoleContent() {
           questionType: q.questionType,
           correctIndices: cleanOpts.map((_, idx) => idx),
           acceptedAnswers: [],
+          imageStorageId: q.imageStorageId,
+          imageUrl: q.imageUrl?.trim() || undefined,
           timeLimitSec: q.timeLimitSec,
           points: q.points,
         });
@@ -228,6 +271,8 @@ function AdminConsoleContent() {
           questionType: q.questionType,
           correctIndices: q.correctIndices,
           acceptedAnswers: [],
+          imageStorageId: q.imageStorageId,
+          imageUrl: q.imageUrl?.trim() || undefined,
           timeLimitSec: q.timeLimitSec,
           points: q.points,
         });
@@ -562,6 +607,79 @@ function AdminConsoleContent() {
                     placeholder="질문을 입력하세요"
                     className="w-full rounded-xl border border-slate-300 px-4 py-2.5 font-semibold"
                   />
+
+                  <div className="space-y-2">
+                    <label className="block text-xs font-bold text-slate-500">
+                      사진 / GIF 첨부 (선택 · Convex Storage 업로드 또는 URL)
+                    </label>
+                    <div className="flex flex-col sm:flex-row gap-2">
+                      <input
+                        type="url"
+                        value={q.imageUrl || ""}
+                        onChange={(e) =>
+                          setQuestions((prev) =>
+                            prev.map((item, i) =>
+                              i === qIdx
+                                ? {
+                                    ...item,
+                                    imageUrl: e.target.value,
+                                    imageStorageId: undefined,
+                                    previewUrl: e.target.value,
+                                  }
+                                : item
+                            )
+                          )
+                        }
+                        placeholder="이미지 또는 GIF URL 붙여넣기 (https://...)"
+                        className="flex-1 rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                      />
+                      <label className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-slate-50 px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100 cursor-pointer shrink-0">
+                        <ImageIcon className="h-4 w-4" />
+                        {uploadingIdx === qIdx ? "업로드 중..." : "파일 업로드 (사진/GIF)"}
+                        <input
+                          type="file"
+                          accept="image/*"
+                          disabled={uploadingIdx === qIdx}
+                          onChange={(e) => {
+                            void handleFileUpload(qIdx, e.target.files?.[0]);
+                            e.target.value = "";
+                          }}
+                          className="hidden"
+                        />
+                      </label>
+                    </div>
+                    {(q.previewUrl || q.imageUrl) && (
+                      <div className="relative inline-block mt-1">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={q.previewUrl || q.imageUrl}
+                          alt="미리보기"
+                          className="max-h-36 rounded-xl border border-slate-200 object-contain"
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setQuestions((prev) =>
+                              prev.map((item, i) =>
+                                i === qIdx
+                                  ? {
+                                      ...item,
+                                      imageStorageId: undefined,
+                                      imageUrl: "",
+                                      previewUrl: "",
+                                    }
+                                  : item
+                              )
+                            )
+                          }
+                          className="absolute -top-2 -right-2 rounded-full bg-red-600 p-1 text-white shadow cursor-pointer"
+                          title="이미지 삭제"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    )}
+                  </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <div>

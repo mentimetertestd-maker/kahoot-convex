@@ -24,3 +24,71 @@ body {
   color: var(--foreground);
   font-family: Arial, Helvetica, sans-serif;
 }
+
+@keyframes podium-rise {
+  0% {
+    opacity: 0;
+    transform: translateY(56px) scale(0.92);
+  }
+  70% {
+    opacity: 1;
+    transform: translateY(-6px) scale(1.02);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes character-pop {
+  0% {
+    opacity: 0;
+    transform: translateY(24px) scale(0.6);
+  }
+  65% {
+    opacity: 1;
+    transform: translateY(-10px) scale(1.08);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes spotlight-pulse {
+  0%, 100% {
+    opacity: 0.45;
+    transform: scale(0.95);
+  }
+  50% {
+    opacity: 0.9;
+    transform: scale(1.08);
+  }
+}
+
+@keyframes flame-wobble {
+  0%, 100% {
+    transform: rotate(-6deg) scale(1.1);
+    filter: drop-shadow(0 0 6px rgba(251, 146, 60, 0.85));
+  }
+  50% {
+    transform: rotate(6deg) scale(1.22);
+    filter: drop-shadow(0 0 12px rgba(250, 204, 21, 0.95));
+  }
+}
+
+.animate-podium-rise {
+  animation: podium-rise 0.65s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-character-pop {
+  animation: character-pop 0.6s cubic-bezier(0.34, 1.56, 0.64, 1) forwards;
+}
+
+.animate-spotlight {
+  animation: spotlight-pulse 2.2s ease-in-out infinite;
+}
+
+.animate-flame-fever {
+  animation: flame-wobble 0.7s ease-in-out infinite;
+}

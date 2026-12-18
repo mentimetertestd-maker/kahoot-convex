@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { useMutation } from "convex/react";
 import { Gamepad2 } from "lucide-react";
+import { getRandomAnimalId } from "@/components/AnimalAvatar";
 import { api } from "@/convex/_generated/api";
 
 export function JoinRoomForm({ initialCode = "" }: { initialCode?: string }) {
@@ -32,12 +33,14 @@ export function JoinRoomForm({ initialCode = "" }: { initialCode?: string }) {
 
     setJoining(true);
     try {
-      const res = await joinRoom({ code: cleanCode, nickname: cleanNick });
+      const avatar = getRandomAnimalId();
+      const res = await joinRoom({ code: cleanCode, nickname: cleanNick, avatar });
       const payload = JSON.stringify({
         roomId: res.roomId,
         playerId: res.playerId,
         code: res.code,
         nickname: cleanNick,
+        avatar: res.avatar,
       });
       window.localStorage.setItem(`kahoot_convex_player_${res.code}`, payload);
       window.sessionStorage.setItem(`kahoot_convex_player_${res.code}`, payload);

@@ -12,12 +12,29 @@ const questionTypeValidator = v.union(
 
 export type QuestionType = "single" | "multi" | "true_false" | "short_answer" | "puzzle";
 
+const ANIMAL_IDS = [
+  "rabbit",
+  "cat",
+  "dog",
+  "panda",
+  "fox",
+  "bear",
+  "chick",
+  "penguin",
+  "frog",
+  "koala",
+  "otter",
+  "squirrel",
+];
+
 interface NormalizedQuestion {
   prompt: string;
   options: string[];
   questionType: QuestionType;
   correctIndices: number[];
   acceptedAnswers: string[];
+  imageStorageId?: Id<"_storage">;
+  imageUrl?: string;
   timeLimitSec: number;
   points: number;
 }
@@ -29,6 +46,8 @@ const quizQuestionInput = v.object({
   correctIndex: v.optional(v.number()),
   correctIndices: v.optional(v.array(v.number())),
   acceptedAnswers: v.optional(v.array(v.string())),
+  imageStorageId: v.optional(v.id("_storage")),
+  imageUrl: v.optional(v.string()),
   timeLimitSec: v.number(),
   points: v.optional(v.number()),
 });
@@ -40,11 +59,14 @@ function normalizeQuestion(q: {
   correctIndex?: number;
   correctIndices?: number[];
   acceptedAnswers?: string[];
+  imageStorageId?: Id<"_storage">;
+  imageUrl?: string;
   timeLimitSec: number;
   points?: number;
 }): NormalizedQuestion {
   const questionType: QuestionType = q.questionType ?? "single";
   const points = q.points ?? 500;
+  const cleanUrl = q.imageUrl?.trim() || undefined;
 
   if (questionType === "true_false") {
     const idx = q.correctIndices?.[0] ?? q.correctIndex ?? 0;
@@ -54,6 +76,8 @@ function normalizeQuestion(q: {
       questionType,
       correctIndices: [idx === 1 ? 1 : 0],
       acceptedAnswers: [],
+      imageStorageId: q.imageStorageId,
+      imageUrl: cleanUrl,
       timeLimitSec: q.timeLimitSec,
       points,
     };
@@ -69,6 +93,8 @@ function normalizeQuestion(q: {
       questionType,
       correctIndices: [],
       acceptedAnswers: accepted,
+      imageStorageId: q.imageStorageId,
+      imageUrl: cleanUrl,
       timeLimitSec: q.timeLimitSec,
       points,
     };
@@ -82,6 +108,8 @@ function normalizeQuestion(q: {
       questionType,
       correctIndices: cleanOpts.map((_, idx) => idx),
       acceptedAnswers: [],
+      imageStorageId: q.imageStorageId,
+      imageUrl: cleanUrl,
       timeLimitSec: q.timeLimitSec,
       points,
     };
@@ -99,6 +127,8 @@ function normalizeQuestion(q: {
     questionType,
     correctIndices: questionType === "single" ? [uniqueSorted[0] ?? 0] : uniqueSorted,
     acceptedAnswers: [],
+    imageStorageId: q.imageStorageId,
+    imageUrl: cleanUrl,
     timeLimitSec: q.timeLimitSec,
     points,
   };
@@ -117,13 +147,44 @@ async function generateUniqueCode(ctx: MutationCtx): Promise<string> {
 }
 
 /* =========================
+ * File Storage (Images/GIFs)
+ * ========================= */
+
+export const generateUploadUrl = mutation({
+  args: {},
+  handler: async (ctx) => {
+    return await ctx.storage.generateUploadUrl();
+  },
+});
+
+export const getStorageUrl = query({
+  args: { storageId: v.id("_storage") },
+  handler: async (ctx, args) => {
+    return await ctx.storage.getUrl(args.storageId);
+  },
+});
+
+/* =========================
  * Admin Quiz CRUD & Rooms
  * ========================= */
 
 export const listQuizzes = query({
   args: {},
   handler: async (ctx) => {
-    return await ctx.db.query("quizzes").withIndex("by_createdAt").order("desc").collect();
+    const rows = await ctx.db.query("quizzes").withIndex("by_createdAt").order("desc").collect();
+    return await Promise.all(
+      rows.map(async (quiz) => ({
+        ...quiz,
+        questions: await Promise.all(
+          quiz.questions.map(async (q) => ({
+            ...q,
+            resolvedImageUrl: q.imageStorageId
+              ? (await ctx.storage.getUrl(q.imageStorageId)) ?? q.imageUrl
+              : q.imageUrl,
+          }))
+        ),
+      }))
+    );
   },
 });
 
@@ -296,6 +357,8 @@ async function createRoomInternal(
       correctIndex: q.correctIndices[0] ?? 0,
       correctIndices: q.correctIndices,
       acceptedAnswers: q.acceptedAnswers,
+      imageStorageId: q.imageStorageId,
+      imageUrl: q.imageUrl,
       timeLimitSec: q.timeLimitSec,
       points: q.points,
     });
@@ -343,6 +406,7 @@ export const joinRoom = mutation({
   args: {
     code: v.string(),
     nickname: v.string(),
+    avatar: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
     const cleanCode = args.code.trim();
@@ -363,15 +427,33 @@ export const joinRoom = mutation({
       throw new Error("이미 종료된 게임입니다.");
     }
 
+    const pickedAvatar =
+      args.avatar && ANIMAL_IDS.includes(args.avatar)
+        ? args.avatar
+        : ANIMAL_IDS[Math.floor(Math.random() * ANIMAL_IDS.length)];
+
     const playerId = await ctx.db.insert("players", {
       roomId: room._id,
       nickname: cleanNickname,
+      avatar: pickedAvatar,
       score: 0,
+      streak: 0,
       hasScoredPlay: false,
       joinedAt: Date.now(),
     });
 
-    return { roomId: room._id, playerId, code: room.code };
+    return { roomId: room._id, playerId, code: room.code, avatar: pickedAvatar };
+  },
+});
+
+export const updatePlayerAvatar = mutation({
+  args: {
+    playerId: v.id("players"),
+    avatar: v.string(),
+  },
+  handler: async (ctx, args) => {
+    if (!ANIMAL_IDS.includes(args.avatar)) return;
+    await ctx.db.patch(args.playerId, { avatar: args.avatar });
   },
 });
 
@@ -408,7 +490,6 @@ export const updateRoomState = mutation({
       patch.questionStartedAt = Date.now();
     }
 
-    // Compute rank delta once per question when revealing results or showing leaderboard/finished
     const shouldComputeRanks =
       (args.status === "revealed" || args.status === "leaderboard" || args.status === "finished") &&
       room.lastRankedQuestionIndex !== nextQuestionIndex;
@@ -419,6 +500,26 @@ export const updateRoomState = mutation({
         .withIndex("by_roomId", (q) => q.eq("roomId", args.roomId))
         .collect();
 
+      // Check unanswered players on scored questions to reset their streak to 0
+      const currentQ = await ctx.db
+        .query("questions")
+        .withIndex("by_roomId", (q) =>
+          q.eq("roomId", args.roomId).eq("orderIndex", nextQuestionIndex)
+        )
+        .first();
+
+      let answeredPlayerIds = new Set<Id<"players">>();
+      const isScoredQuestion = (currentQ?.points ?? 500) > 0;
+      if (currentQ && isScoredQuestion) {
+        const answers = await ctx.db
+          .query("answers")
+          .withIndex("by_roomId_questionId", (q) =>
+            q.eq("roomId", args.roomId).eq("questionId", currentQ._id)
+          )
+          .collect();
+        answeredPlayerIds = new Set(answers.map((a) => a.playerId));
+      }
+
       const sorted = [...players].sort((a, b) => {
         if (b.score !== a.score) return b.score - a.score;
         return a.joinedAt - b.joinedAt;
@@ -427,10 +528,22 @@ export const updateRoomState = mutation({
       for (let idx = 0; idx < sorted.length; idx++) {
         const p = sorted[idx];
         const newRank = idx + 1;
-        await ctx.db.patch(p._id, {
+        const playerPatch: {
+          previousRank?: number;
+          currentRank: number;
+          streak?: number;
+          lastCorrect?: boolean;
+          lastPoints?: number;
+        } = {
           previousRank: p.currentRank,
           currentRank: newRank,
-        });
+        };
+        if (isScoredQuestion && !answeredPlayerIds.has(p._id)) {
+          playerPatch.streak = 0;
+          playerPatch.lastCorrect = false;
+          playerPatch.lastPoints = 0;
+        }
+        await ctx.db.patch(p._id, playerPatch);
       }
       patch.lastRankedQuestionIndex = nextQuestionIndex;
     }
@@ -470,7 +583,6 @@ export const submitAnswer = mutation({
       throw new Error("유효하지 않은 참가자입니다.");
     }
 
-    // Prevent duplicate submission
     const existing = await ctx.db
       .query("answers")
       .withIndex("by_player_question", (q) =>
@@ -496,7 +608,6 @@ export const submitAnswer = mutation({
       const accepted = (question.acceptedAnswers ?? []).map((s) => s.trim().toLowerCase());
       isCorrect = isWithinTime && submittedText.length > 0 && accepted.includes(submittedText);
     } else if (qType === "puzzle") {
-      // Order matters! Correct order is [0, 1, ..., options.length - 1]
       const submittedOrder = args.selectedIndices ?? [];
       storedIndices = submittedOrder;
       const expectedLength = question.options.length;
@@ -505,7 +616,6 @@ export const submitAnswer = mutation({
         submittedOrder.every((val, idx) => val === idx);
       isCorrect = isWithinTime && orderMatches;
     } else {
-      // single, multi, true_false
       const submittedRaw =
         args.selectedIndices && args.selectedIndices.length > 0
           ? args.selectedIndices
@@ -528,10 +638,6 @@ export const submitAnswer = mutation({
 
     const clampedMs = Math.min(Math.max(args.clientResponseTimeMs, 0), timeLimitMs);
 
-    // Kahoot official speed-proportional scoring:
-    // - 0 points (practice): always 0
-    // - <= 500ms: full maxPoints
-    // - > 500ms: Math.round((1 - (clampedMs / timeLimitMs) / 2) * maxPoints)
     let pointsAwarded = 0;
     if (isCorrect && maxPoints > 0) {
       pointsAwarded =
@@ -553,8 +659,16 @@ export const submitAnswer = mutation({
       createdAt: Date.now(),
     });
 
+    const nextStreak =
+      maxPoints === 0
+        ? player.streak ?? 0
+        : isCorrect
+        ? (player.streak ?? 0) + 1
+        : 0;
+
     await ctx.db.patch(args.playerId, {
       score: player.score + pointsAwarded,
+      streak: nextStreak,
       lastCorrect: isCorrect,
       lastPoints: pointsAwarded,
       hasScoredPlay: Boolean(player.hasScoredPlay || maxPoints > 0),
@@ -565,9 +679,7 @@ export const submitAnswer = mutation({
 });
 
 /**
- * Player-only lightweight subscription:
- * Subscribes ONLY to `rooms` state, current `question` 1 doc (without answers until revealed),
- * and the player's own 1 doc.
+ * Player-only lightweight subscription.
  */
 export const getPlayerView = query({
   args: {
@@ -618,6 +730,10 @@ export const getPlayerView = query({
         ? [currentQuestion.correctIndex]
         : [];
 
+    const resolvedImageUrl = currentQuestion?.imageStorageId
+      ? (await ctx.storage.getUrl(currentQuestion.imageStorageId)) ?? currentQuestion.imageUrl
+      : currentQuestion?.imageUrl;
+
     return {
       room: {
         _id: room._id,
@@ -630,7 +746,9 @@ export const getPlayerView = query({
       player: {
         _id: player._id,
         nickname: player.nickname,
+        avatar: player.avatar ?? "rabbit",
         score: player.score,
+        streak: player.streak ?? 0,
         lastCorrect: player.lastCorrect ?? false,
         lastPoints: player.lastPoints ?? 0,
         previousRank: player.previousRank ?? null,
@@ -644,9 +762,9 @@ export const getPlayerView = query({
             prompt: currentQuestion.prompt,
             options: currentQuestion.options,
             questionType: currentQuestion.questionType ?? "single",
+            imageUrl: resolvedImageUrl ?? null,
             timeLimitSec: currentQuestion.timeLimitSec,
             points: currentQuestion.points ?? 500,
-            // Anti-cheat: hide answers until revealed
             correctIndex: canRevealAnswer ? resolvedCorrectIndices[0] : undefined,
             correctIndices: canRevealAnswer ? resolvedCorrectIndices : undefined,
             acceptedAnswers: canRevealAnswer ? currentQuestion.acceptedAnswers : undefined,
@@ -697,7 +815,14 @@ export const getHostView = query({
       if (b.score !== a.score) return b.score - a.score;
       return a.joinedAt - b.joinedAt;
     });
-    const currentQuestion = questions[room.currentQuestionIndex] ?? null;
+    const rawCurrentQuestion = questions[room.currentQuestionIndex] ?? null;
+    const resolvedImageUrl = rawCurrentQuestion?.imageStorageId
+      ? (await ctx.storage.getUrl(rawCurrentQuestion.imageStorageId)) ?? rawCurrentQuestion.imageUrl
+      : rawCurrentQuestion?.imageUrl;
+
+    const currentQuestion = rawCurrentQuestion
+      ? { ...rawCurrentQuestion, resolvedImageUrl: resolvedImageUrl ?? null }
+      : null;
 
     let answerCount = 0;
     const distribution = [0, 0, 0, 0];
