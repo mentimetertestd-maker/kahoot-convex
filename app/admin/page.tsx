@@ -712,17 +712,53 @@ function AdminConsoleContent() {
                         </span>
                       )}
                     </div>
-                    {questions.length > 1 && (
+                    <div className="flex items-center gap-1.5">
                       <button
                         type="button"
+                        disabled={qIdx === 0}
                         onClick={() =>
-                          setQuestions((prev) => prev.filter((_, i) => i !== qIdx))
+                          setQuestions((prev) => {
+                            if (qIdx === 0) return prev;
+                            const next = [...prev];
+                            [next[qIdx - 1], next[qIdx]] = [next[qIdx], next[qIdx - 1]];
+                            return next;
+                          })
                         }
-                        className="text-xs font-bold text-red-600 cursor-pointer"
+                        className="rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-xs font-black text-slate-700 hover:bg-slate-200 disabled:opacity-30 cursor-pointer"
+                        title="위로 이동"
+                        aria-label="위로 이동"
                       >
-                        삭제
+                        ↑
                       </button>
-                    )}
+                      <button
+                        type="button"
+                        disabled={qIdx === questions.length - 1}
+                        onClick={() =>
+                          setQuestions((prev) => {
+                            if (qIdx >= prev.length - 1) return prev;
+                            const next = [...prev];
+                            [next[qIdx], next[qIdx + 1]] = [next[qIdx + 1], next[qIdx]];
+                            return next;
+                          })
+                        }
+                        className="rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-xs font-black text-slate-700 hover:bg-slate-200 disabled:opacity-30 cursor-pointer"
+                        title="아래로 이동"
+                        aria-label="아래로 이동"
+                      >
+                        ↓
+                      </button>
+                      {questions.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setQuestions((prev) => prev.filter((_, i) => i !== qIdx))
+                          }
+                          className="ml-1 text-xs font-bold text-red-600 cursor-pointer"
+                        >
+                          삭제
+                        </button>
+                      )}
+                    </div>
                   </div>
 
                   <input
