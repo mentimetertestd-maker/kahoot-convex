@@ -620,10 +620,12 @@ export const updateRoomState = mutation({
           previousRank: p.currentRank,
           currentRank: newRank,
         };
-        if (isScoredQuestion && !answeredPlayerIds.has(p._id)) {
-          playerPatch.streak = 0;
+        if (!answeredPlayerIds.has(p._id)) {
           playerPatch.lastCorrect = false;
           playerPatch.lastPoints = 0;
+          if (isScoredQuestion) {
+            playerPatch.streak = 0;
+          }
         }
         await ctx.db.patch(p._id, playerPatch);
       }
@@ -679,8 +681,10 @@ export const submitAnswer = mutation({
     const qType: QuestionType = question.questionType ?? "single";
     const maxPoints = question.points ?? 500;
     const timeLimitMs = question.timeLimitSec * 1000;
-    const isWithinTime =
-      args.clientResponseTimeMs >= 0 && args.clientResponseTimeMs <= timeLimitMs + 5000;
+    if (args.clientResponseTimeMs < 0 || args.clientResponseTimeMs > timeLimitMs + 1500) {
+      throw new Error("제한 시간이 초과되었습니다.");
+    }
+    const isWithinTime = true;
 
     let isCorrect = false;
     let storedIndices: number[] = [];

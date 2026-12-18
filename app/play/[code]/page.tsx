@@ -317,9 +317,23 @@ function PlayerRoomContent() {
 
   const { room, player, question, hasAnsweredCurrent, myRank } = playerView;
   const isAnswered = hasAnsweredCurrent || hasSubmittedLocal;
+  const isTimeUp = timeLeft === 0 && room.status === "question" && !isAnswered;
   const qType = question?.questionType ?? "single";
   const isMulti = qType === "multi";
   const isPractice = (question?.points ?? 500) === 0;
+
+  const correctAnswerLabel = (() => {
+    if (!question) return "";
+    if (qType === "short_answer") return (question.acceptedAnswers ?? []).join(", ");
+    if (qType === "puzzle") return question.options.join(" → ");
+    const indices =
+      question.correctIndices && question.correctIndices.length > 0
+        ? question.correctIndices
+        : question.correctIndex !== undefined
+        ? [question.correctIndex]
+        : [];
+    return indices.map((i) => question.options[i]).filter(Boolean).join(", ");
+  })();
 
   return (
     <div className="min-h-[100dvh] bg-[#46178F] text-white flex flex-col">
@@ -409,6 +423,12 @@ function PlayerRoomContent() {
               </div>
             )}
 
+            {isTimeUp && (
+              <div className="rounded-xl bg-amber-400 px-4 py-2.5 text-center text-sm font-black text-slate-900 shadow animate-pulse">
+                시간 종료! 결과를 불러오는 중...
+              </div>
+            )}
+
             <div className="rounded-2xl bg-white text-slate-900 p-3.5 text-center font-extrabold shadow space-y-2">
               <p className="text-sm sm:text-base">{question.prompt}</p>
               {question.imageUrl && (
@@ -443,14 +463,15 @@ function PlayerRoomContent() {
                 <input
                   type="text"
                   value={textAnswer}
+                  disabled={submitting || isTimeUp}
                   onChange={(e) => setTextAnswer(e.target.value)}
                   placeholder="정답을 입력하세요"
                   autoFocus
-                  className="w-full rounded-2xl bg-white text-slate-900 px-5 py-4 text-center text-lg font-extrabold shadow-xl focus:outline-none"
+                  className="w-full rounded-2xl bg-white text-slate-900 px-5 py-4 text-center text-lg font-extrabold shadow-xl focus:outline-none disabled:opacity-50"
                 />
                 <button
                   type="submit"
-                  disabled={submitting || !textAnswer.trim()}
+                  disabled={submitting || isTimeUp || !textAnswer.trim()}
                   className="w-full rounded-2xl bg-[#26890C] py-4 text-lg font-black text-white shadow-xl active:scale-95 disabled:opacity-50 transition cursor-pointer"
                 >
                   {submitting ? "제출 중..." : "정답 제출하기"}
@@ -497,7 +518,7 @@ function PlayerRoomContent() {
                 </div>
                 <button
                   type="button"
-                  disabled={submitting}
+                  disabled={submitting || isTimeUp}
                   onClick={() => void submitPayload({ selectedIndices: puzzleOrder })}
                   className="w-full rounded-2xl bg-[#26890C] py-3.5 text-base font-black text-white shadow-xl active:scale-95 disabled:opacity-50 transition cursor-pointer"
                 >
@@ -517,7 +538,7 @@ function PlayerRoomContent() {
                       <button
                         key={idx}
                         type="button"
-                        disabled={submitting}
+                        disabled={submitting || isTimeUp}
                         onClick={() => handleOptionClick(idx)}
                         className={`relative ${btn.bg} rounded-2xl p-3 flex flex-col items-center justify-center gap-1.5 shadow-xl active:scale-95 disabled:opacity-60 transition cursor-pointer ${
                           isSelected ? "ring-4 ring-white scale-[0.98]" : ""
@@ -538,7 +559,7 @@ function PlayerRoomContent() {
                 {isMulti && (
                   <button
                     type="button"
-                    disabled={submitting || selectedIndices.length === 0}
+                    disabled={submitting || isTimeUp || selectedIndices.length === 0}
                     onClick={() => void submitPayload({ selectedIndices })}
                     className="w-full rounded-2xl bg-white py-3.5 text-base font-black text-[#46178F] shadow-xl hover:bg-white/95 disabled:opacity-40 transition cursor-pointer"
                   >
@@ -584,11 +605,20 @@ function PlayerRoomContent() {
 
                 <div>
                   <h2 className="text-3xl font-black">
-                    {player.lastCorrect ? "정답입니다!" : "아쉽네요!"}
+                    {!hasAnsweredCurrent
+                      ? "시간 초과 (미제출)"
+                      : player.lastCorrect
+                      ? "정답입니다!"
+                      : "아쉽네요!"}
                   </h2>
                   <p className="text-lg font-extrabold text-yellow-300 mt-0.5">
                     +{player.lastPoints.toLocaleString()}점
                   </p>
+                  {!hasAnsweredCurrent && correctAnswerLabel && (
+                    <p className="mt-2 inline-block rounded-xl bg-black/25 px-4 py-1.5 text-xs font-bold text-white/90">
+                      정답: {correctAnswerLabel}
+                    </p>
+                  )}
                 </div>
               </>
             )}

@@ -80,22 +80,37 @@ export function HostRoomView({ roomId }: { roomId: Id<"rooms"> }) {
     };
   }, []);
 
-  // Countdown timer synced to questionStartedAt
+  // Countdown timer synced to questionStartedAt + auto-reveal on timeout
   useEffect(() => {
     if (!hostView || hostView.room.status !== "question" || !hostView.currentQuestion) {
       return;
     }
+    const qId = hostView.currentQuestion._id;
     const startedAt = hostView.room.questionStartedAt ?? Date.now();
     const limitSec = hostView.currentQuestion.timeLimitSec;
+    const limitMs = limitSec * 1000;
+    let timeoutRevealTimer: ReturnType<typeof setTimeout> | null = null;
 
     const tick = () => {
-      const elapsed = (Date.now() - startedAt) / 1000;
-      setTimeLeft(Math.max(0, Math.ceil(limitSec - elapsed)));
+      const elapsedMs = Date.now() - startedAt;
+      const remaining = Math.max(0, Math.ceil((limitMs - elapsedMs) / 1000));
+      setTimeLeft(remaining);
+
+      if (elapsedMs >= limitMs && lastAutoRevealedQuestionRef.current !== qId) {
+        lastAutoRevealedQuestionRef.current = qId;
+        timeoutRevealTimer = setTimeout(() => {
+          void updateRoomState({ roomId, status: "revealed" });
+        }, 500);
+      }
     };
+
     tick();
     const timer = setInterval(tick, 200);
-    return () => clearInterval(timer);
-  }, [hostView]);
+    return () => {
+      clearInterval(timer);
+      if (timeoutRevealTimer) clearTimeout(timeoutRevealTimer);
+    };
+  }, [hostView, roomId, updateRoomState]);
 
   // BGM lifecycle
   const roomStatus = hostView?.room.status ?? null;
