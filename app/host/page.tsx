@@ -16,6 +16,7 @@ interface DraftQuestion {
   questionType: "single" | "multi";
   correctIndices: number[];
   timeLimitSec: number;
+  points: number;
 }
 
 const createEmptyQuestion = (): DraftQuestion => ({
@@ -24,6 +25,7 @@ const createEmptyQuestion = (): DraftQuestion => ({
   questionType: "single",
   correctIndices: [0],
   timeLimitSec: 20,
+  points: 500,
 });
 
 function HostDashboardInner() {
@@ -150,7 +152,7 @@ function HostDashboardInner() {
                 className="w-full rounded-xl border border-slate-300 px-4 py-3 font-semibold focus:border-[#46178F] focus:outline-none"
               />
 
-              <div className="grid grid-cols-2 gap-3 max-w-md">
+              <div className="grid grid-cols-3 gap-3 max-w-lg">
                 <div>
                   <label className="block text-xs font-bold text-slate-500 mb-1">선택 방식</label>
                   <select
@@ -191,10 +193,32 @@ function HostDashboardInner() {
                     }
                     className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-semibold"
                   >
+                    <option value={5}>5초</option>
                     <option value={10}>10초</option>
+                    <option value={15}>15초</option>
                     <option value={20}>20초</option>
                     <option value={30}>30초</option>
-                    <option value={60}>60초</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-500 mb-1">배점</label>
+                  <select
+                    value={q.points}
+                    onChange={(e) =>
+                      setQuestions((prev) =>
+                        prev.map((item, i) =>
+                          i === qIdx ? { ...item, points: Number(e.target.value) } : item
+                        )
+                      )
+                    }
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-semibold"
+                  >
+                    <option value={0}>0점 (연습)</option>
+                    <option value={100}>100점</option>
+                    <option value={200}>200점</option>
+                    <option value={300}>300점</option>
+                    <option value={400}>400점</option>
+                    <option value={500}>500점</option>
                   </select>
                 </div>
               </div>

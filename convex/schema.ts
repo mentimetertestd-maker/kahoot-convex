@@ -1,6 +1,14 @@
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
 
+const questionTypeValidator = v.union(
+  v.literal("single"),
+  v.literal("multi"),
+  v.literal("true_false"),
+  v.literal("short_answer"),
+  v.literal("puzzle")
+);
+
 export default defineSchema({
   quizzes: defineTable({
     title: v.string(),
@@ -8,9 +16,11 @@ export default defineSchema({
       v.object({
         prompt: v.string(),
         options: v.array(v.string()),
-        questionType: v.union(v.literal("single"), v.literal("multi")),
+        questionType: questionTypeValidator,
         correctIndices: v.array(v.number()),
+        acceptedAnswers: v.optional(v.array(v.string())),
         timeLimitSec: v.number(),
+        points: v.optional(v.number()),
       })
     ),
     createdAt: v.number(),
@@ -30,6 +40,7 @@ export default defineSchema({
     ),
     currentQuestionIndex: v.number(),
     questionStartedAt: v.optional(v.number()),
+    lastRankedQuestionIndex: v.optional(v.number()),
     createdAt: v.number(),
   })
     .index("by_code", ["code"])
@@ -39,11 +50,13 @@ export default defineSchema({
     roomId: v.id("rooms"),
     orderIndex: v.number(),
     prompt: v.string(),
-    options: v.array(v.string()), // 4 choices
-    questionType: v.optional(v.union(v.literal("single"), v.literal("multi"))),
+    options: v.array(v.string()), // 4 choices, 2 for true_false, 3-4 for puzzle, [] for short_answer
+    questionType: v.optional(questionTypeValidator),
     correctIndex: v.optional(v.number()), // backward-compat
     correctIndices: v.optional(v.array(v.number())),
+    acceptedAnswers: v.optional(v.array(v.string())),
     timeLimitSec: v.number(),
+    points: v.optional(v.number()), // 0, 100, 200, 300, 400, 500
   }).index("by_roomId", ["roomId", "orderIndex"]),
 
   players: defineTable({
@@ -52,6 +65,9 @@ export default defineSchema({
     score: v.number(),
     lastCorrect: v.optional(v.boolean()),
     lastPoints: v.optional(v.number()),
+    previousRank: v.optional(v.number()),
+    currentRank: v.optional(v.number()),
+    hasScoredPlay: v.optional(v.boolean()),
     joinedAt: v.number(),
   })
     .index("by_roomId", ["roomId"])
@@ -63,6 +79,7 @@ export default defineSchema({
     playerId: v.id("players"),
     selectedIndex: v.optional(v.number()), // backward-compat
     selectedIndices: v.optional(v.array(v.number())),
+    textAnswer: v.optional(v.string()),
     responseTimeMs: v.number(),
     pointsAwarded: v.number(),
     isCorrect: v.boolean(),

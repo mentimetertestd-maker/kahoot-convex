@@ -16,6 +16,7 @@ import {
   Trophy,
   Users,
 } from "lucide-react";
+import { RankDeltaBadge } from "@/components/RankDeltaBadge";
 import { api } from "@/convex/_generated/api";
 import { Id } from "@/convex/_generated/dataModel";
 
@@ -24,6 +25,11 @@ const OPTION_STYLES = [
   { bg: "bg-[#1368CE]", shape: "◆" },
   { bg: "bg-[#D89E00]", shape: "●" },
   { bg: "bg-[#26890C]", shape: "■" },
+];
+
+const TF_STYLES = [
+  { bg: "bg-[#1368CE]", shape: "O" },
+  { bg: "bg-[#E21B3C]", shape: "X" },
 ];
 
 export function HostRoomView({ roomId }: { roomId: Id<"rooms"> }) {
@@ -75,9 +81,13 @@ export function HostRoomView({ roomId }: { roomId: Id<"rooms"> }) {
     playerCount,
     leaderboard,
     answerCount,
+    correctCount,
     distribution,
+    recentTextAnswers,
   } = hostView;
   const isLastQuestion = room.currentQuestionIndex >= roomQuestions.length - 1;
+  const qType = currentQuestion?.questionType ?? "single";
+  const isPracticeQuestion = (currentQuestion?.points ?? 500) === 0;
 
   const inviteUrl =
     typeof window !== "undefined"
@@ -155,9 +165,14 @@ export function HostRoomView({ roomId }: { roomId: Id<"rooms"> }) {
               {leaderboard.map((p) => (
                 <span
                   key={p._id}
-                  className="rounded-xl bg-white/15 px-4 py-2 text-sm font-extrabold backdrop-blur"
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-white/15 px-4 py-2 text-sm font-extrabold backdrop-blur"
                 >
                   {p.nickname}
+                  {!p.hasScoredPlay && p.score === 0 && (
+                    <span className="rounded-full bg-amber-400/25 px-2 py-0.5 text-[10px] font-black text-amber-200">
+                      연습
+                    </span>
+                  )}
                 </span>
               ))}
             </div>
@@ -181,15 +196,22 @@ export function HostRoomView({ roomId }: { roomId: Id<"rooms"> }) {
 
         {room.status === "question" && currentQuestion && (
           <div className="flex-1 flex flex-col justify-between gap-6">
-            <div className="flex items-center justify-between">
-              <span className="rounded-xl bg-black/25 px-4 py-2 text-sm font-bold">
-                문제 {room.currentQuestionIndex + 1} / {roomQuestions.length}
-                {currentQuestion.questionType === "multi" && (
-                  <span className="ml-2 rounded-full bg-yellow-400 px-2 py-0.5 text-xs font-black text-slate-900">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="rounded-xl bg-black/25 px-4 py-2 text-sm font-bold">
+                  문제 {room.currentQuestionIndex + 1} / {roomQuestions.length}
+                </span>
+                {isPracticeQuestion && (
+                  <span className="rounded-full bg-amber-400 px-3 py-1 text-xs font-black text-slate-900 shadow">
+                    연습 문제 (점수 미반영)
+                  </span>
+                )}
+                {qType === "multi" && (
+                  <span className="rounded-full bg-yellow-300 px-3 py-1 text-xs font-black text-slate-900">
                     복수 정답
                   </span>
                 )}
-              </span>
+              </div>
               <div className="flex items-center gap-2 rounded-full bg-white text-[#46178F] px-5 py-2 font-black text-xl shadow">
                 <Clock className="h-5 w-5" />
                 {timeLeft}s
@@ -203,19 +225,35 @@ export function HostRoomView({ roomId }: { roomId: Id<"rooms"> }) {
               <h2 className="text-2xl sm:text-3xl font-black">{currentQuestion.prompt}</h2>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              {currentQuestion.options.map((opt, idx) => {
-                const style = OPTION_STYLES[idx % OPTION_STYLES.length];
-                return (
-                  <div key={idx} className={`${style.bg} rounded-2xl p-6 flex items-center gap-4 shadow-lg`}>
-                    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-black/20 text-xl font-black">
-                      {style.shape}
-                    </span>
-                    <span className="text-lg font-extrabold">{opt}</span>
-                  </div>
-                );
-              })}
-            </div>
+            {qType === "short_answer" ? (
+              <div className="rounded-2xl bg-black/25 p-8 text-center">
+                <p className="text-lg font-extrabold">참가자들이 단답형 정답을 입력하고 있습니다...</p>
+              </div>
+            ) : qType === "puzzle" ? (
+              <div className="rounded-2xl bg-black/25 p-8 text-center space-y-2">
+                <p className="text-lg font-extrabold">참가자들이 순서를 맞추고 있습니다...</p>
+                <p className="text-sm text-white/75">
+                  ({currentQuestion.options.length}개 항목 정렬 문제)
+                </p>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                {currentQuestion.options.map((opt, idx) => {
+                  const style =
+                    qType === "true_false"
+                      ? TF_STYLES[idx % TF_STYLES.length]
+                      : OPTION_STYLES[idx % OPTION_STYLES.length];
+                  return (
+                    <div key={idx} className={`${style.bg} rounded-2xl p-6 flex items-center gap-4 shadow-lg`}>
+                      <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-black/20 text-xl font-black">
+                        {style.shape}
+                      </span>
+                      <span className="text-lg font-extrabold">{opt}</span>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
 
             <div className="flex justify-end">
               <button
@@ -231,11 +269,18 @@ export function HostRoomView({ roomId }: { roomId: Id<"rooms"> }) {
 
         {room.status === "revealed" && currentQuestion && (
           <div className="flex-1 flex flex-col justify-between gap-6">
-            <div className="flex items-center justify-between">
-              <h2 className="text-xl font-black flex items-center gap-2">
-                <BarChart3 className="h-6 w-6 text-yellow-300" />
-                문제 결과 ({answerCount}명 응답)
-              </h2>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <h2 className="text-xl font-black flex items-center gap-2">
+                  <BarChart3 className="h-6 w-6 text-yellow-300" />
+                  문제 결과 ({answerCount}명 응답 · 정답 {correctCount}명)
+                </h2>
+                {isPracticeQuestion && (
+                  <span className="rounded-full bg-amber-400 px-3 py-1 text-xs font-black text-slate-900">
+                    연습 문제 (점수 미반영)
+                  </span>
+                )}
+              </div>
               <button
                 type="button"
                 onClick={() =>
@@ -253,43 +298,82 @@ export function HostRoomView({ roomId }: { roomId: Id<"rooms"> }) {
 
             <div className="rounded-3xl bg-white text-slate-900 p-6 shadow-xl">
               <p className="text-lg font-extrabold mb-6 text-center">{currentQuestion.prompt}</p>
-              <div className="space-y-3">
-                {currentQuestion.options.map((opt, idx) => {
-                  const count = distribution[idx] ?? 0;
-                  const totalSelections = distribution.reduce((a, b) => a + b, 0);
-                  const denom = Math.max(answerCount, totalSelections > 0 ? totalSelections : 0);
-                  const pct = denom > 0 ? Math.round((count / denom) * 100) : 0;
-                  const isCorrect = correctIndices.includes(idx);
-                  const style = OPTION_STYLES[idx % OPTION_STYLES.length];
-                  return (
-                    <div key={idx} className="space-y-1">
-                      <div className="flex justify-between text-sm font-bold">
-                        <span className="flex items-center gap-2">
-                          <span className={`inline-block w-6 text-center rounded text-white ${style.bg}`}>
-                            {style.shape}
-                          </span>
-                          {opt}
-                          {isCorrect && (
-                            <span className="inline-flex items-center gap-1 rounded-full bg-green-100 px-2.5 py-0.5 text-xs font-black text-green-700">
-                              <CheckCircle2 className="h-3.5 w-3.5" />
-                              정답
-                            </span>
-                          )}
-                        </span>
-                        <span>
-                          {count}표 ({pct}%)
-                        </span>
-                      </div>
-                      <div className="h-5 w-full rounded-full bg-slate-100 overflow-hidden">
-                        <div
-                          className={`h-full ${style.bg} transition-all duration-500`}
-                          style={{ width: `${pct}%` }}
-                        />
-                      </div>
+
+              {qType === "short_answer" ? (
+                <div className="space-y-4 text-center">
+                  <div className="inline-block rounded-2xl bg-green-100 px-6 py-3 text-base font-black text-green-800">
+                    인정 정답: {(currentQuestion.acceptedAnswers ?? []).join(", ")}
+                  </div>
+                  <div className="flex flex-wrap justify-center gap-2 pt-2">
+                    {recentTextAnswers.map((a, idx) => (
+                      <span
+                        key={idx}
+                        className={`rounded-xl px-3 py-1.5 text-sm font-bold ${
+                          a.isCorrect ? "bg-green-100 text-green-800" : "bg-slate-100 text-slate-700"
+                        }`}
+                      >
+                        {a.nickname}: {a.text}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              ) : qType === "puzzle" ? (
+                <div className="max-w-md mx-auto space-y-2.5">
+                  <p className="text-xs font-bold text-slate-500 text-center mb-2">정답 순서</p>
+                  {currentQuestion.options.map((opt, idx) => (
+                    <div
+                      key={idx}
+                      className="flex items-center gap-3 rounded-xl bg-green-50 border border-green-200 px-4 py-3 font-bold"
+                    >
+                      <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#26890C] text-xs font-black text-white">
+                        {idx + 1}
+                      </span>
+                      <span>{opt}</span>
                     </div>
-                  );
-                })}
-              </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {currentQuestion.options.map((opt, idx) => {
+                    const count = distribution[idx] ?? 0;
+                    const totalSelections = distribution.reduce((a, b) => a + b, 0);
+                    const denom = Math.max(answerCount, totalSelections > 0 ? totalSelections : 0);
+                    const pct = denom > 0 ? Math.round((count / denom) * 100) : 0;
+                    const isCorrect = correctIndices.includes(idx);
+                    const style =
+                      qType === "true_false"
+                        ? TF_STYLES[idx % TF_STYLES.length]
+                        : OPTION_STYLES[idx % OPTION_STYLES.length];
+                    return (
+                      <div key={idx} className="space-y-1">
+                        <div className="flex justify-between text-sm font-bold">
+                          <span className="flex items-center gap-2">
+                            <span className={`inline-block w-6 text-center rounded text-white ${style.bg}`}>
+                              {style.shape}
+                            </span>
+                            {opt}
+                            {isCorrect && (
+                              <span className="inline-flex items-center gap-1 rounded-full bg-green-100 px-2.5 py-0.5 text-xs font-black text-green-700">
+                                <CheckCircle2 className="h-3.5 w-3.5" />
+                                정답
+                              </span>
+                            )}
+                          </span>
+                          <span>
+                            {count}표 ({pct}%)
+                          </span>
+                        </div>
+                        <div className="h-5 w-full rounded-full bg-slate-100 overflow-hidden">
+                          <div
+                            className={`h-full ${style.bg} transition-all duration-500`}
+                            style={{ width: `${pct}%` }}
+                          />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           </div>
         )}
@@ -343,11 +427,20 @@ export function HostRoomView({ roomId }: { roomId: Id<"rooms"> }) {
                   key={p._id}
                   className="flex items-center justify-between rounded-2xl bg-white text-slate-900 px-5 py-3.5 shadow-lg"
                 >
-                  <div className="flex items-center gap-3">
+                  <div className="flex items-center gap-2.5">
                     <span className="flex h-8 w-8 items-center justify-center rounded-full bg-[#46178F] text-sm font-black text-white">
                       {idx + 1}
                     </span>
                     <span className="font-extrabold">{p.nickname}</span>
+                    <RankDeltaBadge
+                      previousRank={p.previousRank}
+                      currentRank={p.currentRank ?? idx + 1}
+                    />
+                    {!p.hasScoredPlay && p.score === 0 && (
+                      <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-black text-amber-800">
+                        연습
+                      </span>
+                    )}
                   </div>
                   <span className="text-lg font-black text-[#46178F]">
                     {p.score.toLocaleString()}점

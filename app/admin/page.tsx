@@ -21,12 +21,16 @@ import { AdminGuard, ADMIN_KEY } from "@/components/AdminGuard";
 import { api } from "@/convex/_generated/api";
 import { Id } from "@/convex/_generated/dataModel";
 
+type QuestionType = "single" | "multi" | "true_false" | "short_answer" | "puzzle";
+
 interface DraftQuestion {
   prompt: string;
   options: string[];
-  questionType: "single" | "multi";
+  questionType: QuestionType;
   correctIndices: number[];
+  acceptedAnswersText: string;
   timeLimitSec: number;
+  points: number;
 }
 
 const createEmptyQuestion = (): DraftQuestion => ({
@@ -34,8 +38,13 @@ const createEmptyQuestion = (): DraftQuestion => ({
   options: ["", "", "", ""],
   questionType: "single",
   correctIndices: [0],
+  acceptedAnswersText: "",
   timeLimitSec: 20,
+  points: 500,
 });
+
+const TIME_OPTIONS = [5, 10, 15, 20, 30];
+const POINT_OPTIONS = [0, 100, 200, 300, 400, 500];
 
 function AdminConsoleContent() {
   const router = useRouter();
@@ -78,21 +87,72 @@ function AdminConsoleContent() {
     setQuestions(
       quiz.questions.map((q) => ({
         prompt: q.prompt,
-        options: [...q.options],
+        options:
+          q.questionType === "true_false"
+            ? ["O / 참", "X / 거짓"]
+            : q.questionType === "short_answer"
+            ? []
+            : [...q.options],
         questionType: q.questionType,
         correctIndices: [...q.correctIndices],
+        acceptedAnswersText: (q.acceptedAnswers ?? []).join(", "),
         timeLimitSec: q.timeLimitSec,
+        points: q.points ?? 500,
       }))
     );
     setError("");
     setEditorOpen(true);
   };
 
+  const changeQuestionType = (qIdx: number, nextType: QuestionType) => {
+    setQuestions((prev) =>
+      prev.map((q, i) => {
+        if (i !== qIdx) return q;
+        if (nextType === "true_false") {
+          return {
+            ...q,
+            questionType: nextType,
+            options: ["O / 참", "X / 거짓"],
+            correctIndices: [0],
+          };
+        }
+        if (nextType === "short_answer") {
+          return {
+            ...q,
+            questionType: nextType,
+            options: [],
+            correctIndices: [],
+          };
+        }
+        if (nextType === "puzzle") {
+          const base = q.options.length >= 3 ? q.options.slice(0, 4) : ["", "", ""];
+          return {
+            ...q,
+            questionType: nextType,
+            options: base,
+            correctIndices: base.map((_, idx) => idx),
+          };
+        }
+        const four =
+          q.options.length === 4
+            ? q.options
+            : [q.options[0] || "", q.options[1] || "", q.options[2] || "", q.options[3] || ""];
+        return {
+          ...q,
+          questionType: nextType,
+          options: four,
+          correctIndices:
+            nextType === "single" ? [q.correctIndices[0] ?? 0] : q.correctIndices.length > 0 ? q.correctIndices : [0],
+        };
+      })
+    );
+  };
+
   const toggleCorrectIndex = (qIdx: number, optIdx: number) => {
     setQuestions((prev) =>
       prev.map((q, i) => {
         if (i !== qIdx) return q;
-        if (q.questionType === "single") {
+        if (q.questionType === "single" || q.questionType === "true_false") {
           return { ...q, correctIndices: [optIdx] };
         }
         const exists = q.correctIndices.includes(optIdx);
@@ -111,28 +171,75 @@ function AdminConsoleContent() {
       setError("퀴즈 제목을 입력해주세요.");
       return;
     }
+
+    const formatted = [];
     for (let i = 0; i < questions.length; i++) {
       const q = questions[i];
       if (!q.prompt.trim()) {
         setError(`${i + 1}번 문제의 질문을 입력해주세요.`);
         return;
       }
-      if (q.options.some((o) => !o.trim())) {
-        setError(`${i + 1}번 문제의 4개 보기를 모두 입력해주세요.`);
-        return;
-      }
-      if (q.correctIndices.length === 0) {
-        setError(`${i + 1}번 문제의 정답을 최소 1개 이상 선택해주세요.`);
-        return;
+
+      if (q.questionType === "short_answer") {
+        const accepted = q.acceptedAnswersText
+          .split(/[\n,]+/)
+          .map((s) => s.trim())
+          .filter(Boolean);
+        if (accepted.length === 0) {
+          setError(`${i + 1}번 단답형 문제의 허용 정답을 최소 1개 이상 입력해주세요.`);
+          return;
+        }
+        formatted.push({
+          prompt: q.prompt.trim(),
+          options: [],
+          questionType: q.questionType,
+          correctIndices: [],
+          acceptedAnswers: accepted,
+          timeLimitSec: q.timeLimitSec,
+          points: q.points,
+        });
+      } else if (q.questionType === "puzzle") {
+        const cleanOpts = q.options.map((o) => o.trim()).filter(Boolean);
+        if (cleanOpts.length < 3 || cleanOpts.length > 4) {
+          setError(`${i + 1}번 순서 맞추기 문제는 3~4개 보기를 모두 입력해주세요.`);
+          return;
+        }
+        formatted.push({
+          prompt: q.prompt.trim(),
+          options: cleanOpts,
+          questionType: q.questionType,
+          correctIndices: cleanOpts.map((_, idx) => idx),
+          acceptedAnswers: [],
+          timeLimitSec: q.timeLimitSec,
+          points: q.points,
+        });
+      } else {
+        if (q.options.some((o) => !o.trim())) {
+          setError(`${i + 1}번 문제의 모든 보기를 입력해주세요.`);
+          return;
+        }
+        if (q.correctIndices.length === 0) {
+          setError(`${i + 1}번 문제의 정답을 최소 1개 이상 선택해주세요.`);
+          return;
+        }
+        formatted.push({
+          prompt: q.prompt.trim(),
+          options: q.options,
+          questionType: q.questionType,
+          correctIndices: q.correctIndices,
+          acceptedAnswers: [],
+          timeLimitSec: q.timeLimitSec,
+          points: q.points,
+        });
       }
     }
 
     setSaving(true);
     try {
       if (editingQuizId) {
-        await updateQuiz({ quizId: editingQuizId, title: title.trim(), questions });
+        await updateQuiz({ quizId: editingQuizId, title: title.trim(), questions: formatted });
       } else {
-        await createQuiz({ title: title.trim(), questions });
+        await createQuiz({ title: title.trim(), questions: formatted });
       }
       setEditorOpen(false);
     } catch (err) {
@@ -170,11 +277,13 @@ function AdminConsoleContent() {
         title?: string;
         questions?: Array<{
           prompt: string;
-          options: string[];
-          questionType?: "single" | "multi";
+          options?: string[];
+          questionType?: QuestionType;
           correctIndex?: number;
           correctIndices?: number[];
+          acceptedAnswers?: string[];
           timeLimitSec?: number;
+          points?: number;
         }>;
       };
       if (!parsed.title || !Array.isArray(parsed.questions) || parsed.questions.length === 0) {
@@ -185,13 +294,15 @@ function AdminConsoleContent() {
         title: parsed.title,
         questions: parsed.questions.map((q) => ({
           prompt: q.prompt,
-          options: q.options,
+          options: q.options ?? [],
           questionType: q.questionType ?? "single",
           correctIndices:
             q.correctIndices && q.correctIndices.length > 0
               ? q.correctIndices
               : [q.correctIndex ?? 0],
+          acceptedAnswers: q.acceptedAnswers ?? [],
           timeLimitSec: q.timeLimitSec ?? 20,
+          points: q.points ?? 500,
         })),
       });
     } catch {
@@ -211,7 +322,7 @@ function AdminConsoleContent() {
             </div>
             <div>
               <h1 className="text-xl font-extrabold tracking-tight">Kahoot! Convex 관리자 콘솔</h1>
-              <p className="text-xs text-white/75">300~1,000명 대규모 동시 접속 최적화</p>
+              <p className="text-xs text-white/75">5종 문제 유형 · 카훗 공식 점수 · 대규모 동시 접속</p>
             </div>
           </div>
 
@@ -260,7 +371,6 @@ function AdminConsoleContent() {
       </header>
 
       <main className="mx-auto max-w-5xl px-4 py-8 space-y-10">
-        {/* Active Rooms */}
         {activeRooms && activeRooms.length > 0 && (
           <section className="space-y-3">
             <h2 className="text-lg font-extrabold flex items-center gap-2">
@@ -288,7 +398,6 @@ function AdminConsoleContent() {
           </section>
         )}
 
-        {/* Saved Quizzes */}
         <section className="space-y-4">
           <h2 className="text-2xl font-extrabold flex items-center gap-2">
             <Sparkles className="h-6 w-6 text-yellow-300" />
@@ -380,7 +489,6 @@ function AdminConsoleContent() {
         </section>
       </main>
 
-      {/* Quiz Create / Edit Modal */}
       {editorOpen && (
         <div className="fixed inset-0 z-50 overflow-y-auto bg-black/70 p-4 flex items-start justify-center">
           <div className="my-8 w-full max-w-3xl rounded-3xl bg-slate-100 text-slate-900 p-6 shadow-2xl">
@@ -418,9 +526,16 @@ function AdminConsoleContent() {
               {questions.map((q, qIdx) => (
                 <div key={qIdx} className="rounded-2xl bg-white p-4 shadow-sm space-y-4">
                   <div className="flex items-center justify-between">
-                    <span className="rounded-lg bg-[#46178F] px-3 py-1 text-xs font-extrabold text-white">
-                      문제 {qIdx + 1}
-                    </span>
+                    <div className="flex items-center gap-2">
+                      <span className="rounded-lg bg-[#46178F] px-3 py-1 text-xs font-extrabold text-white">
+                        문제 {qIdx + 1}
+                      </span>
+                      {q.points === 0 && (
+                        <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-black text-amber-800">
+                          연습 문제
+                        </span>
+                      )}
+                    </div>
                     {questions.length > 1 && (
                       <button
                         type="button"
@@ -448,32 +563,19 @@ function AdminConsoleContent() {
                     className="w-full rounded-xl border border-slate-300 px-4 py-2.5 font-semibold"
                   />
 
-                  <div className="grid grid-cols-2 gap-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <div>
-                      <label className="block text-xs font-bold text-slate-500 mb-1">선택 방식</label>
+                      <label className="block text-xs font-bold text-slate-500 mb-1">문제 유형</label>
                       <select
                         value={q.questionType}
-                        onChange={(e) => {
-                          const nextType = e.target.value as "single" | "multi";
-                          setQuestions((prev) =>
-                            prev.map((item, i) =>
-                              i === qIdx
-                                ? {
-                                    ...item,
-                                    questionType: nextType,
-                                    correctIndices:
-                                      nextType === "single"
-                                        ? [item.correctIndices[0] ?? 0]
-                                        : item.correctIndices,
-                                  }
-                                : item
-                            )
-                          );
-                        }}
+                        onChange={(e) => changeQuestionType(qIdx, e.target.value as QuestionType)}
                         className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-semibold"
                       >
-                        <option value="single">단일 선택 (1개 정답)</option>
+                        <option value="single">단일 선택 (4지선다)</option>
                         <option value="multi">중복 선택 (복수 정답)</option>
+                        <option value="true_false">OX 퀴즈</option>
+                        <option value="short_answer">단답형 (직접 입력)</option>
+                        <option value="puzzle">순서 맞추기 (3~4개)</option>
                       </select>
                     </div>
                     <div>
@@ -491,58 +593,170 @@ function AdminConsoleContent() {
                         }
                         className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-semibold"
                       >
-                        <option value={10}>10초</option>
-                        <option value={20}>20초</option>
-                        <option value={30}>30초</option>
-                        <option value={60}>60초</option>
+                        {TIME_OPTIONS.map((sec) => (
+                          <option key={sec} value={sec}>
+                            {sec}초
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-slate-500 mb-1">배점</label>
+                      <select
+                        value={q.points}
+                        onChange={(e) =>
+                          setQuestions((prev) =>
+                            prev.map((item, i) =>
+                              i === qIdx ? { ...item, points: Number(e.target.value) } : item
+                            )
+                          )
+                        }
+                        className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-semibold"
+                      >
+                        {POINT_OPTIONS.map((pt) => (
+                          <option key={pt} value={pt}>
+                            {pt === 0 ? "0점 (연습 문제)" : `${pt}점`}
+                          </option>
+                        ))}
                       </select>
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                    {q.options.map((opt, optIdx) => {
-                      const isCorrect = q.correctIndices.includes(optIdx);
-                      return (
-                        <div
-                          key={optIdx}
-                          className={`flex items-center gap-2 rounded-xl border-2 p-2 ${
-                            isCorrect ? "border-[#26890C] bg-green-50" : "border-slate-200"
-                          }`}
-                        >
+                  {q.questionType === "short_answer" ? (
+                    <div>
+                      <label className="block text-xs font-bold text-slate-500 mb-1">
+                        허용 정답 (쉼표 , 또는 줄바꿈으로 복수 정답 등록 · 대소문자 무시)
+                      </label>
+                      <textarea
+                        rows={2}
+                        value={q.acceptedAnswersText}
+                        onChange={(e) =>
+                          setQuestions((prev) =>
+                            prev.map((item, i) =>
+                              i === qIdx
+                                ? { ...item, acceptedAnswersText: e.target.value }
+                                : item
+                            )
+                          )
+                        }
+                        placeholder="예: 서울, Seoul, seoul"
+                        className="w-full rounded-xl border-2 border-[#26890C] bg-green-50 px-3 py-2 text-sm font-bold focus:outline-none"
+                      />
+                    </div>
+                  ) : q.questionType === "puzzle" ? (
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between">
+                        <label className="text-xs font-bold text-slate-500">
+                          정답 순서대로 입력하세요 (1번 → 마지막 순으로 정렬 시 정답)
+                        </label>
+                        {q.options.length < 4 && (
                           <button
                             type="button"
-                            onClick={() => toggleCorrectIndex(qIdx, optIdx)}
-                            className={`shrink-0 rounded-lg p-1.5 cursor-pointer ${
-                              isCorrect ? "bg-[#26890C] text-white" : "bg-slate-200 text-slate-500"
-                            }`}
-                            title={
-                              q.questionType === "multi"
-                                ? "복수 정답 토글"
-                                : "정답으로 지정"
-                            }
-                          >
-                            <CheckCircle2 className="h-4 w-4" />
-                          </button>
-                          <input
-                            type="text"
-                            value={opt}
-                            onChange={(e) =>
+                            onClick={() =>
                               setQuestions((prev) =>
-                                prev.map((item, i) => {
-                                  if (i !== qIdx) return item;
-                                  const nextOpts = [...item.options];
-                                  nextOpts[optIdx] = e.target.value;
-                                  return { ...item, options: nextOpts };
-                                })
+                                prev.map((item, i) =>
+                                  i === qIdx ? { ...item, options: [...item.options, ""] } : item
+                                )
                               )
                             }
-                            placeholder={`보기 ${optIdx + 1}`}
-                            className="w-full bg-transparent text-sm font-semibold focus:outline-none"
-                          />
-                        </div>
-                      );
-                    })}
-                  </div>
+                            className="text-xs font-bold text-[#46178F] cursor-pointer"
+                          >
+                            + 항목 추가
+                          </button>
+                        )}
+                      </div>
+                      <div className="space-y-2">
+                        {q.options.map((opt, optIdx) => (
+                          <div key={optIdx} className="flex items-center gap-2">
+                            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#46178F] text-xs font-black text-white">
+                              {optIdx + 1}
+                            </span>
+                            <input
+                              type="text"
+                              value={opt}
+                              onChange={(e) =>
+                                setQuestions((prev) =>
+                                  prev.map((item, i) => {
+                                    if (i !== qIdx) return item;
+                                    const nextOpts = [...item.options];
+                                    nextOpts[optIdx] = e.target.value;
+                                    return { ...item, options: nextOpts };
+                                  })
+                                )
+                              }
+                              placeholder={`${optIdx + 1}번째 순서 항목`}
+                              className="flex-1 rounded-xl border border-slate-300 px-3 py-2 text-sm font-semibold"
+                            />
+                            {q.options.length > 3 && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setQuestions((prev) =>
+                                    prev.map((item, i) =>
+                                      i === qIdx
+                                        ? {
+                                            ...item,
+                                            options: item.options.filter((_, k) => k !== optIdx),
+                                          }
+                                        : item
+                                    )
+                                  )
+                                }
+                                className="text-xs font-bold text-red-500 cursor-pointer"
+                              >
+                                삭제
+                              </button>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      {q.options.map((opt, optIdx) => {
+                        const isCorrect = q.correctIndices.includes(optIdx);
+                        return (
+                          <div
+                            key={optIdx}
+                            className={`flex items-center gap-2 rounded-xl border-2 p-2 ${
+                              isCorrect ? "border-[#26890C] bg-green-50" : "border-slate-200"
+                            }`}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => toggleCorrectIndex(qIdx, optIdx)}
+                              className={`shrink-0 rounded-lg p-1.5 cursor-pointer ${
+                                isCorrect ? "bg-[#26890C] text-white" : "bg-slate-200 text-slate-500"
+                              }`}
+                              title="정답 선택"
+                            >
+                              <CheckCircle2 className="h-4 w-4" />
+                            </button>
+                            {q.questionType === "true_false" ? (
+                              <span className="text-sm font-black px-2">{opt}</span>
+                            ) : (
+                              <input
+                                type="text"
+                                value={opt}
+                                onChange={(e) =>
+                                  setQuestions((prev) =>
+                                    prev.map((item, i) => {
+                                      if (i !== qIdx) return item;
+                                      const nextOpts = [...item.options];
+                                      nextOpts[optIdx] = e.target.value;
+                                      return { ...item, options: nextOpts };
+                                    })
+                                  )
+                                }
+                                placeholder={`보기 ${optIdx + 1}`}
+                                className="w-full bg-transparent text-sm font-semibold focus:outline-none"
+                              />
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
               ))}
 

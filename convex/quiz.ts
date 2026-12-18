@@ -2,35 +2,105 @@ import { v } from "convex/values";
 import { mutation, query, MutationCtx } from "./_generated/server";
 import { Id } from "./_generated/dataModel";
 
+const questionTypeValidator = v.union(
+  v.literal("single"),
+  v.literal("multi"),
+  v.literal("true_false"),
+  v.literal("short_answer"),
+  v.literal("puzzle")
+);
+
+export type QuestionType = "single" | "multi" | "true_false" | "short_answer" | "puzzle";
+
+interface NormalizedQuestion {
+  prompt: string;
+  options: string[];
+  questionType: QuestionType;
+  correctIndices: number[];
+  acceptedAnswers: string[];
+  timeLimitSec: number;
+  points: number;
+}
+
 const quizQuestionInput = v.object({
   prompt: v.string(),
   options: v.array(v.string()),
-  questionType: v.optional(v.union(v.literal("single"), v.literal("multi"))),
+  questionType: v.optional(questionTypeValidator),
   correctIndex: v.optional(v.number()),
   correctIndices: v.optional(v.array(v.number())),
+  acceptedAnswers: v.optional(v.array(v.string())),
   timeLimitSec: v.number(),
+  points: v.optional(v.number()),
 });
 
 function normalizeQuestion(q: {
   prompt: string;
   options: string[];
-  questionType?: "single" | "multi";
+  questionType?: QuestionType;
   correctIndex?: number;
   correctIndices?: number[];
+  acceptedAnswers?: string[];
   timeLimitSec: number;
-}) {
-  const questionType = q.questionType ?? "single";
+  points?: number;
+}): NormalizedQuestion {
+  const questionType: QuestionType = q.questionType ?? "single";
+  const points = q.points ?? 500;
+
+  if (questionType === "true_false") {
+    const idx = q.correctIndices?.[0] ?? q.correctIndex ?? 0;
+    return {
+      prompt: q.prompt,
+      options: ["O / 참", "X / 거짓"],
+      questionType,
+      correctIndices: [idx === 1 ? 1 : 0],
+      acceptedAnswers: [],
+      timeLimitSec: q.timeLimitSec,
+      points,
+    };
+  }
+
+  if (questionType === "short_answer") {
+    const accepted = (q.acceptedAnswers ?? [])
+      .map((s) => s.trim())
+      .filter(Boolean);
+    return {
+      prompt: q.prompt,
+      options: [],
+      questionType,
+      correctIndices: [],
+      acceptedAnswers: accepted,
+      timeLimitSec: q.timeLimitSec,
+      points,
+    };
+  }
+
+  if (questionType === "puzzle") {
+    const cleanOpts = q.options.map((o) => o.trim()).filter(Boolean);
+    return {
+      prompt: q.prompt,
+      options: cleanOpts,
+      questionType,
+      correctIndices: cleanOpts.map((_, idx) => idx),
+      acceptedAnswers: [],
+      timeLimitSec: q.timeLimitSec,
+      points,
+    };
+  }
+
   const rawIndices =
     q.correctIndices && q.correctIndices.length > 0
       ? q.correctIndices
       : [q.correctIndex ?? 0];
   const uniqueSorted = Array.from(new Set(rawIndices)).sort((a, b) => a - b);
+
   return {
     prompt: q.prompt,
     options: q.options,
     questionType,
     correctIndices: questionType === "single" ? [uniqueSorted[0] ?? 0] : uniqueSorted,
+    acceptedAnswers: [],
     timeLimitSec: q.timeLimitSec,
+    points,
   };
 }
 
@@ -68,13 +138,12 @@ export const createQuiz = mutation({
 
     const now = Date.now();
     const normalized = args.questions.map(normalizeQuestion);
-    const quizId = await ctx.db.insert("quizzes", {
+    return await ctx.db.insert("quizzes", {
       title: args.title.trim(),
       questions: normalized,
       createdAt: now,
       updatedAt: now,
     });
-    return quizId;
   },
 });
 
@@ -111,40 +180,66 @@ export const seedSampleQuizzes = mutation({
     const now = Date.now();
     const samples = [
       {
-        title: "상식 & IT 스피드 퀴즈 (샘플 1)",
+        title: "올인원 5종 유형 체험 퀴즈 (샘플 1)",
         questions: [
           {
-            prompt: "HTTP 상태 코드 중 'Too Many Requests'를 의미하는 코드는?",
-            options: ["401", "403", "429", "502"],
+            prompt: "[연습] 오늘 기분은 어떠신가요? (0점 연습 문제)",
+            options: ["최고예요!", "좋아요", "보통이에요", "화이팅!"],
             questionType: "single" as const,
-            correctIndices: [2],
-            timeLimitSec: 20,
+            correctIndices: [0],
+            acceptedAnswers: [],
+            timeLimitSec: 10,
+            points: 0,
           },
           {
-            prompt: "다음 중 JavaScript 런타임/프레임워크에 해당하는 것을 모두 고르세요. (복수 정답)",
-            options: ["Next.js", "PostgreSQL", "Node.js", "Docker"],
-            questionType: "multi" as const,
-            correctIndices: [0, 2],
+            prompt: "대한민국의 수도는 '서울'이다.",
+            options: ["O / 참", "X / 거짓"],
+            questionType: "true_false" as const,
+            correctIndices: [0],
+            acceptedAnswers: [],
+            timeLimitSec: 10,
+            points: 300,
+          },
+          {
+            prompt: "HTTP 'Too Many Requests' 상태 코드를 직접 입력하세요.",
+            options: [],
+            questionType: "short_answer" as const,
+            correctIndices: [],
+            acceptedAnswers: ["429"],
+            timeLimitSec: 15,
+            points: 400,
+          },
+          {
+            prompt: "웹 요청 처리 순서를 올바르게 나열하세요. (위→아래)",
+            options: ["DNS 조회", "TCP 연결", "HTTP 요청 전송", "응답 수신"],
+            questionType: "puzzle" as const,
+            correctIndices: [0, 1, 2, 3],
+            acceptedAnswers: [],
             timeLimitSec: 30,
+            points: 500,
           },
         ],
       },
       {
-        title: "한국 상식 & 과학 퀴즈 (샘플 2)",
+        title: "IT & 상식 스피드 퀴즈 (샘플 2)",
         questions: [
           {
-            prompt: "대한민국의 수도는?",
-            options: ["부산", "서울", "대구", "인천"],
-            questionType: "single" as const,
-            correctIndices: [1],
-            timeLimitSec: 10,
-          },
-          {
-            prompt: "태양계에서 암석형 행성(지구형 행성)을 모두 고르세요. (복수 정답)",
-            options: ["수성", "목성", "화성", "토성"],
+            prompt: "다음 중 JavaScript 생태계 기술을 모두 고르세요.",
+            options: ["Next.js", "PostgreSQL", "Node.js", "Docker"],
             questionType: "multi" as const,
             correctIndices: [0, 2],
+            acceptedAnswers: [],
             timeLimitSec: 20,
+            points: 500,
+          },
+          {
+            prompt: "TypeScript는 실행 시점에 브라우저가 직접 해석한다.",
+            options: ["O / 참", "X / 거짓"],
+            questionType: "true_false" as const,
+            correctIndices: [1],
+            acceptedAnswers: [],
+            timeLimitSec: 10,
+            points: 300,
           },
         ],
       },
@@ -177,7 +272,7 @@ export const listActiveRooms = query({
 async function createRoomInternal(
   ctx: MutationCtx,
   title: string,
-  questions: ReturnType<typeof normalizeQuestion>[],
+  questions: NormalizedQuestion[],
   quizId?: Id<"quizzes">
 ) {
   const code = await generateUniqueCode(ctx);
@@ -200,7 +295,9 @@ async function createRoomInternal(
       questionType: q.questionType,
       correctIndex: q.correctIndices[0] ?? 0,
       correctIndices: q.correctIndices,
+      acceptedAnswers: q.acceptedAnswers,
       timeLimitSec: q.timeLimitSec,
+      points: q.points,
     });
   }
 
@@ -212,13 +309,15 @@ export const createRoomFromQuiz = mutation({
   handler: async (ctx, args) => {
     const quiz = await ctx.db.get(args.quizId);
     if (!quiz) throw new Error("퀴즈를 찾을 수 없습니다.");
-    return await createRoomInternal(ctx, quiz.title, quiz.questions, quiz._id);
+    return await createRoomInternal(
+      ctx,
+      quiz.title,
+      quiz.questions.map(normalizeQuestion),
+      quiz._id
+    );
   },
 });
 
-/**
- * Direct room creation (backward compatible with /host quick builder).
- */
 export const createRoom = mutation({
   args: {
     title: v.string(),
@@ -268,6 +367,7 @@ export const joinRoom = mutation({
       roomId: room._id,
       nickname: cleanNickname,
       score: 0,
+      hasScoredPlay: false,
       joinedAt: Date.now(),
     });
 
@@ -291,10 +391,12 @@ export const updateRoomState = mutation({
     const room = await ctx.db.get(args.roomId);
     if (!room) throw new Error("방을 찾을 수 없습니다.");
 
+    const nextQuestionIndex = args.currentQuestionIndex ?? room.currentQuestionIndex;
     const patch: {
       status: typeof args.status;
       currentQuestionIndex?: number;
       questionStartedAt?: number;
+      lastRankedQuestionIndex?: number;
     } = {
       status: args.status,
     };
@@ -306,13 +408,40 @@ export const updateRoomState = mutation({
       patch.questionStartedAt = Date.now();
     }
 
+    // Compute rank delta once per question when revealing results or showing leaderboard/finished
+    const shouldComputeRanks =
+      (args.status === "revealed" || args.status === "leaderboard" || args.status === "finished") &&
+      room.lastRankedQuestionIndex !== nextQuestionIndex;
+
+    if (shouldComputeRanks) {
+      const players = await ctx.db
+        .query("players")
+        .withIndex("by_roomId", (q) => q.eq("roomId", args.roomId))
+        .collect();
+
+      const sorted = [...players].sort((a, b) => {
+        if (b.score !== a.score) return b.score - a.score;
+        return a.joinedAt - b.joinedAt;
+      });
+
+      for (let idx = 0; idx < sorted.length; idx++) {
+        const p = sorted[idx];
+        const newRank = idx + 1;
+        await ctx.db.patch(p._id, {
+          previousRank: p.currentRank,
+          currentRank: newRank,
+        });
+      }
+      patch.lastRankedQuestionIndex = nextQuestionIndex;
+    }
+
     await ctx.db.patch(args.roomId, patch);
   },
 });
 
 /**
- * Player submits an answer (supports both single and multi-select).
- * OCC-safe: NEVER patches `rooms`; only inserts into `answers` and patches the single `player` doc.
+ * Player submits an answer (supports single, multi, true_false, short_answer, puzzle).
+ * OCC-safe: NEVER patches `rooms` or reads all `answers`; only inserts into `answers` and patches own `player`.
  */
 export const submitAnswer = mutation({
   args: {
@@ -321,6 +450,7 @@ export const submitAnswer = mutation({
     playerId: v.id("players"),
     selectedIndex: v.optional(v.number()),
     selectedIndices: v.optional(v.array(v.number())),
+    textAnswer: v.optional(v.string()),
     clientResponseTimeMs: v.number(),
   },
   handler: async (ctx, args) => {
@@ -340,7 +470,7 @@ export const submitAnswer = mutation({
       throw new Error("유효하지 않은 참가자입니다.");
     }
 
-    // Prevent duplicate submission for the same question
+    // Prevent duplicate submission
     const existing = await ctx.db
       .query("answers")
       .withIndex("by_player_question", (q) =>
@@ -352,42 +482,71 @@ export const submitAnswer = mutation({
       return { alreadySubmitted: true, pointsAwarded: existing.pointsAwarded };
     }
 
-    const submittedRaw =
-      args.selectedIndices && args.selectedIndices.length > 0
-        ? args.selectedIndices
-        : args.selectedIndex !== undefined
-        ? [args.selectedIndex]
-        : [];
-    const submittedSorted = Array.from(new Set(submittedRaw)).sort((a, b) => a - b);
-
-    const expectedRaw =
-      question.correctIndices && question.correctIndices.length > 0
-        ? question.correctIndices
-        : [question.correctIndex ?? 0];
-    const expectedSorted = Array.from(new Set(expectedRaw)).sort((a, b) => a - b);
-
+    const qType: QuestionType = question.questionType ?? "single";
+    const maxPoints = question.points ?? 500;
     const timeLimitMs = question.timeLimitSec * 1000;
     const isWithinTime =
       args.clientResponseTimeMs >= 0 && args.clientResponseTimeMs <= timeLimitMs + 5000;
 
-    const isExactMatch =
-      submittedSorted.length === expectedSorted.length &&
-      submittedSorted.every((val, idx) => val === expectedSorted[idx]);
+    let isCorrect = false;
+    let storedIndices: number[] = [];
 
-    const isCorrect = isWithinTime && isExactMatch;
-    const clampedMs = Math.max(0, Math.min(args.clientResponseTimeMs, timeLimitMs));
+    if (qType === "short_answer") {
+      const submittedText = (args.textAnswer ?? "").trim().toLowerCase();
+      const accepted = (question.acceptedAnswers ?? []).map((s) => s.trim().toLowerCase());
+      isCorrect = isWithinTime && submittedText.length > 0 && accepted.includes(submittedText);
+    } else if (qType === "puzzle") {
+      // Order matters! Correct order is [0, 1, ..., options.length - 1]
+      const submittedOrder = args.selectedIndices ?? [];
+      storedIndices = submittedOrder;
+      const expectedLength = question.options.length;
+      const orderMatches =
+        submittedOrder.length === expectedLength &&
+        submittedOrder.every((val, idx) => val === idx);
+      isCorrect = isWithinTime && orderMatches;
+    } else {
+      // single, multi, true_false
+      const submittedRaw =
+        args.selectedIndices && args.selectedIndices.length > 0
+          ? args.selectedIndices
+          : args.selectedIndex !== undefined
+          ? [args.selectedIndex]
+          : [];
+      storedIndices = Array.from(new Set(submittedRaw)).sort((a, b) => a - b);
 
-    // Base 1,000 points + up to 500 speed bonus points
-    const pointsAwarded = isCorrect
-      ? Math.round(1000 + 500 * (1 - clampedMs / timeLimitMs))
-      : 0;
+      const expectedRaw =
+        question.correctIndices && question.correctIndices.length > 0
+          ? question.correctIndices
+          : [question.correctIndex ?? 0];
+      const expectedSorted = Array.from(new Set(expectedRaw)).sort((a, b) => a - b);
+
+      const exactMatch =
+        storedIndices.length === expectedSorted.length &&
+        storedIndices.every((val, idx) => val === expectedSorted[idx]);
+      isCorrect = isWithinTime && exactMatch;
+    }
+
+    const clampedMs = Math.min(Math.max(args.clientResponseTimeMs, 0), timeLimitMs);
+
+    // Kahoot official speed-proportional scoring:
+    // - 0 points (practice): always 0
+    // - <= 500ms: full maxPoints
+    // - > 500ms: Math.round((1 - (clampedMs / timeLimitMs) / 2) * maxPoints)
+    let pointsAwarded = 0;
+    if (isCorrect && maxPoints > 0) {
+      pointsAwarded =
+        clampedMs <= 500
+          ? maxPoints
+          : Math.round((1 - clampedMs / timeLimitMs / 2) * maxPoints);
+    }
 
     await ctx.db.insert("answers", {
       roomId: args.roomId,
       questionId: args.questionId,
       playerId: args.playerId,
-      selectedIndex: submittedSorted[0] ?? -1,
-      selectedIndices: submittedSorted,
+      selectedIndex: storedIndices[0] ?? -1,
+      selectedIndices: storedIndices,
+      textAnswer: args.textAnswer?.trim(),
       responseTimeMs: clampedMs,
       pointsAwarded,
       isCorrect,
@@ -398,6 +557,7 @@ export const submitAnswer = mutation({
       score: player.score + pointsAwarded,
       lastCorrect: isCorrect,
       lastPoints: pointsAwarded,
+      hasScoredPlay: Boolean(player.hasScoredPlay || maxPoints > 0),
     });
 
     return { alreadySubmitted: false, pointsAwarded };
@@ -406,7 +566,7 @@ export const submitAnswer = mutation({
 
 /**
  * Player-only lightweight subscription:
- * Subscribes ONLY to `rooms` state, current `question` 1 doc (without correct answers until revealed),
+ * Subscribes ONLY to `rooms` state, current `question` 1 doc (without answers until revealed),
  * and the player's own 1 doc.
  */
 export const getPlayerView = query({
@@ -440,8 +600,8 @@ export const getPlayerView = query({
     const canRevealAnswer =
       room.status === "revealed" || room.status === "leaderboard" || room.status === "finished";
 
-    let myRank: number | null = null;
-    if (canRevealAnswer) {
+    let myRank: number | null = player.currentRank ?? null;
+    if (canRevealAnswer && myRank === null) {
       const higherScorers = await ctx.db
         .query("players")
         .withIndex("by_roomId_score", (q) =>
@@ -473,6 +633,9 @@ export const getPlayerView = query({
         score: player.score,
         lastCorrect: player.lastCorrect ?? false,
         lastPoints: player.lastPoints ?? 0,
+        previousRank: player.previousRank ?? null,
+        currentRank: myRank,
+        hasScoredPlay: Boolean(player.hasScoredPlay),
       },
       question: currentQuestion
         ? {
@@ -482,15 +645,18 @@ export const getPlayerView = query({
             options: currentQuestion.options,
             questionType: currentQuestion.questionType ?? "single",
             timeLimitSec: currentQuestion.timeLimitSec,
-            // Anti-cheat: hide correctIndex/correctIndices until revealed
+            points: currentQuestion.points ?? 500,
+            // Anti-cheat: hide answers until revealed
             correctIndex: canRevealAnswer ? resolvedCorrectIndices[0] : undefined,
             correctIndices: canRevealAnswer ? resolvedCorrectIndices : undefined,
+            acceptedAnswers: canRevealAnswer ? currentQuestion.acceptedAnswers : undefined,
           }
         : null,
       hasAnsweredCurrent: Boolean(myAnswer),
       mySelectedIndices:
         myAnswer?.selectedIndices ??
         (myAnswer?.selectedIndex !== undefined ? [myAnswer.selectedIndex] : []),
+      myTextAnswer: myAnswer?.textAnswer ?? null,
       myRank,
     };
   },
@@ -527,11 +693,16 @@ export const getHostView = query({
       .withIndex("by_roomId", (q) => q.eq("roomId", args.roomId))
       .collect();
 
-    const sortedPlayers = [...players].sort((a, b) => b.score - a.score);
+    const sortedPlayers = [...players].sort((a, b) => {
+      if (b.score !== a.score) return b.score - a.score;
+      return a.joinedAt - b.joinedAt;
+    });
     const currentQuestion = questions[room.currentQuestionIndex] ?? null;
 
     let answerCount = 0;
     const distribution = [0, 0, 0, 0];
+    let correctCount = 0;
+    const recentTextAnswers: Array<{ nickname: string; text: string; isCorrect: boolean }> = [];
 
     if (currentQuestion) {
       const currentAnswers = await ctx.db
@@ -541,8 +712,18 @@ export const getHostView = query({
         )
         .collect();
 
+      const playerMap = new Map(players.map((p) => [p._id, p.nickname]));
       answerCount = currentAnswers.length;
+
       for (const ans of currentAnswers) {
+        if (ans.isCorrect) correctCount += 1;
+        if (ans.textAnswer) {
+          recentTextAnswers.push({
+            nickname: playerMap.get(ans.playerId) || "참가자",
+            text: ans.textAnswer,
+            isCorrect: ans.isCorrect,
+          });
+        }
         const indices =
           ans.selectedIndices && ans.selectedIndices.length > 0
             ? ans.selectedIndices
@@ -564,7 +745,9 @@ export const getHostView = query({
       playerCount: players.length,
       leaderboard: sortedPlayers,
       answerCount,
+      correctCount,
       distribution,
+      recentTextAnswers: recentTextAnswers.slice(0, 20),
     };
   },
 });
