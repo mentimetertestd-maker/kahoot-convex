@@ -52,6 +52,7 @@ export function HostRoomView({ roomId }: { roomId: Id<"rooms"> }) {
   const [animateRankSlide, setAnimateRankSlide] = useState(false);
 
   const lastAutoRevealedQuestionRef = useRef<string | null>(null);
+  const lastCheeredQuestionRef = useRef<string | null>(null);
   const lastBeepRef = useRef<number | null>(null);
   const prevPlayerCountRef = useRef<number>(0);
 
@@ -159,6 +160,18 @@ export function HostRoomView({ roomId }: { roomId: Id<"rooms"> }) {
       return () => clearTimeout(timer);
     }
   }, [roomStatus, currentQuestionId, currentPlayerCount, currentAnswerCount, roomId, updateRoomState]);
+
+  // Play crowd cheer + applause + fanfare once per question when revealed
+  useEffect(() => {
+    if (
+      roomStatus === "revealed" &&
+      currentQuestionId &&
+      lastCheeredQuestionRef.current !== currentQuestionId
+    ) {
+      lastCheeredQuestionRef.current = currentQuestionId;
+      soundEngine.playRevealCheer();
+    }
+  }, [roomStatus, currentQuestionId]);
 
   // Trigger smooth rank sliding 250ms after entering intermediate leaderboard
   useEffect(() => {
@@ -284,6 +297,16 @@ export function HostRoomView({ roomId }: { roomId: Id<"rooms"> }) {
                 aria-label="BGM 볼륨"
               />
             </div>
+            <button
+              type="button"
+              onClick={() => {
+                void soundEngine.resume().then(() => soundEngine.playRevealCheer());
+              }}
+              className="hidden sm:inline-flex items-center gap-1 rounded-full bg-yellow-400/20 border border-yellow-300/40 px-2.5 py-1.5 text-xs font-black text-yellow-200 hover:bg-yellow-400/30 transition cursor-pointer"
+              title="환호성 효과음 테스트"
+            >
+              환호성 테스트
+            </button>
             <button
               type="button"
               onClick={async () => {

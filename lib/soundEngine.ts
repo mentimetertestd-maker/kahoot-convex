@@ -299,6 +299,126 @@ class SoundEngine {
     this.notifyState();
   }
 
+  private playClapBurst(delay: number, gainVal = 0.08, freq = 1400): void {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.masterGain || ctx.state !== 'running') return;
+    const now = ctx.currentTime + delay;
+    const dur = 0.055;
+    const bufferSize = Math.floor(ctx.sampleRate * dur);
+    const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < bufferSize; i++) {
+      data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (bufferSize * 0.28));
+    }
+
+    const source = ctx.createBufferSource();
+    source.buffer = buffer;
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(freq, now);
+    filter.Q.setValueAtTime(1.4, now);
+
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(gainVal, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + dur);
+
+    source.connect(filter);
+    filter.connect(g);
+    g.connect(this.masterGain);
+    source.start(now);
+    source.stop(now + dur + 0.01);
+  }
+
+  private playSynthesizedCheer(): void {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.masterGain || ctx.state !== 'running') return;
+    const now = ctx.currentTime;
+    const duration = 1.6;
+
+    // 1. Pink noise buffer for warm crowd "우와~~!" swell
+    const bufferSize = Math.floor(ctx.sampleRate * duration);
+    const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+    const output = buffer.getChannelData(0);
+    let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
+    for (let i = 0; i < bufferSize; i++) {
+      const white = Math.random() * 2 - 1;
+      b0 = 0.99886 * b0 + white * 0.0555179;
+      b1 = 0.99332 * b1 + white * 0.0750759;
+      b2 = 0.96900 * b2 + white * 0.1538520;
+      b3 = 0.86650 * b3 + white * 0.3104856;
+      b4 = 0.55000 * b4 + white * 0.5329522;
+      b5 = -0.7616 * b5 - white * 0.0168980;
+      output[i] = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + white * 0.5362) * 0.08;
+      b6 = white * 0.115926;
+    }
+
+    // Soften high frequencies so it never sounds harsh
+    const lowpass = ctx.createBiquadFilter();
+    lowpass.type = 'lowpass';
+    lowpass.frequency.setValueAtTime(2200, now);
+    lowpass.connect(this.masterGain);
+
+    // 3 formant bandpass sweeps ("우와~~!")
+    const formants = [
+      { start: 460, peak: 620, end: 480, q: 2.2, gain: 0.45 },
+      { start: 780, peak: 1080, end: 760, q: 2.8, gain: 0.32 },
+      { start: 1050, peak: 1280, end: 980, q: 3.0, gain: 0.22 },
+    ];
+
+    formants.forEach((f) => {
+      const src = ctx.createBufferSource();
+      src.buffer = buffer;
+
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(f.start, now);
+      bp.frequency.exponentialRampToValueAtTime(f.peak, now + 0.45);
+      bp.frequency.exponentialRampToValueAtTime(f.end, now + duration);
+      bp.Q.setValueAtTime(f.q, now);
+
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.001, now);
+      g.gain.exponentialRampToValueAtTime(f.gain, now + 0.28);
+      g.gain.setValueAtTime(f.gain * 0.9, now + 0.75);
+      g.gain.exponentialRampToValueAtTime(0.001, now + duration);
+
+      src.connect(bp);
+      bp.connect(g);
+      g.connect(lowpass);
+      src.start(now);
+      src.stop(now + duration + 0.05);
+    });
+
+    // 2. Randomized cheerful clapping bursts
+    for (let i = 0; i < 16; i++) {
+      const delay = 0.05 + i * 0.075 + Math.random() * 0.04;
+      const freq = 1100 + Math.random() * 700;
+      const gain = 0.06 + Math.random() * 0.05;
+      this.playClapBurst(delay, gain, freq);
+    }
+
+    // 3. Bright major chord arpeggio chime / synth bell
+    const notes = [523.25, 659.25, 783.99, 1046.5, 1318.5];
+    notes.forEach((freq, idx) => {
+      this.playTone(freq, 0.35, 'triangle', 0.16, idx * 0.08);
+      this.playTone(freq * 2, 0.22, 'sine', 0.05, idx * 0.08);
+    });
+  }
+
+  public playRevealCheer(): void {
+    if (this.muted) return;
+    if (typeof window !== 'undefined' && process.env.NEXT_PUBLIC_CUSTOM_AUDIO === 'true') {
+      const audio = new Audio('/audio/cheer.mp3');
+      audio.volume = this.volume;
+      audio.play().catch(() => {
+        this.playSynthesizedCheer();
+      });
+      return;
+    }
+    this.playSynthesizedCheer();
+  }
+
   public playSfx(sfx: SfxType): void {
     if (this.muted) return;
     switch (sfx) {
@@ -316,6 +436,9 @@ class SoundEngine {
         this.playTone(523.25, 0.12, 'triangle', 0.25, 0);
         this.playTone(659.25, 0.12, 'triangle', 0.25, 0.1);
         this.playTone(783.99, 0.25, 'triangle', 0.28, 0.2);
+        this.playClapBurst(0.18, 0.07, 1300);
+        this.playClapBurst(0.28, 0.08, 1500);
+        this.playClapBurst(0.38, 0.06, 1250);
         break;
       case 'wrongBuzzer':
         this.playTone(185, 0.18, 'sawtooth', 0.18, 0);
