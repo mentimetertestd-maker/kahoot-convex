@@ -60,7 +60,10 @@ export function HostRoomView({ roomId }: { roomId: Id<"rooms"> }) {
   const deleteRoom = useMutation(api.quiz.deleteRoom);
   const hostView = useQuery(api.quiz.getHostView, { roomId });
 
-  // Subscribe to Web Audio state & unlock on first interaction
+  const roomStatusRef = useRef<string | null>(null);
+  const timeLeftRef = useRef<number>(0);
+
+  // Subscribe to Web Audio state & unlock on user interaction until running
   useEffect(() => {
     const unsub = soundEngine.subscribe((s) => {
       setBgmMuted(s.muted);
@@ -68,13 +71,20 @@ export function HostRoomView({ roomId }: { roomId: Id<"rooms"> }) {
       setBgmVolume(s.volume);
     });
     const unlock = () => {
-      void soundEngine.resume();
+      if (soundEngine.isSuspended()) {
+        soundEngine.unlockAndSync(
+          roomStatusRef.current,
+          timeLeftRef.current <= 5 && timeLeftRef.current > 0
+        );
+      }
     };
-    window.addEventListener("pointerdown", unlock, { once: true });
-    window.addEventListener("keydown", unlock, { once: true });
+    window.addEventListener("pointerdown", unlock);
+    window.addEventListener("click", unlock);
+    window.addEventListener("keydown", unlock);
 
     return () => {
       window.removeEventListener("pointerdown", unlock);
+      window.removeEventListener("click", unlock);
       window.removeEventListener("keydown", unlock);
       unsub();
       soundEngine.stopBgm();
@@ -116,10 +126,12 @@ export function HostRoomView({ roomId }: { roomId: Id<"rooms"> }) {
   // BGM lifecycle
   const roomStatus = hostView?.room.status ?? null;
   useEffect(() => {
+    roomStatusRef.current = roomStatus;
+    timeLeftRef.current = timeLeft;
     if (roomStatus === "lobby") {
-      soundEngine.startBgm("lobby");
+      soundEngine.startLobbyBgm();
     } else if (roomStatus === "question") {
-      soundEngine.startBgm("quiz", timeLeft <= 5 && timeLeft > 0);
+      soundEngine.startQuizBgm(timeLeft <= 5 && timeLeft > 0);
     } else {
       soundEngine.stopBgm();
     }
@@ -272,7 +284,7 @@ export function HostRoomView({ roomId }: { roomId: Id<"rooms"> }) {
                 {bgmMuted || bgmSuspended ? (
                   <>
                     <VolumeX className="h-3.5 w-3.5" />
-                    <span>BGM 켜기</span>
+                    <span>BGM 켜기 (클릭)</span>
                   </>
                 ) : (
                   <>
@@ -300,12 +312,13 @@ export function HostRoomView({ roomId }: { roomId: Id<"rooms"> }) {
             <button
               type="button"
               onClick={() => {
+                soundEngine.unlockAndSync(room.status, timeLeft <= 5 && timeLeft > 0);
                 void soundEngine.resume().then(() => soundEngine.playRevealCheer());
               }}
               className="hidden sm:inline-flex items-center gap-1 rounded-full bg-yellow-400/20 border border-yellow-300/40 px-2.5 py-1.5 text-xs font-black text-yellow-200 hover:bg-yellow-400/30 transition cursor-pointer"
-              title="환호성 효과음 테스트"
+              title="소리 테스트 (환호성/팡파레)"
             >
-              환호성 테스트
+              소리 테스트
             </button>
             <button
               type="button"
@@ -380,13 +393,14 @@ export function HostRoomView({ roomId }: { roomId: Id<"rooms"> }) {
 
             <button
               type="button"
-              onClick={() =>
-                updateRoomState({
+              onClick={() => {
+                soundEngine.unlockAndSync("question", false);
+                void updateRoomState({
                   roomId: room._id,
                   status: "question",
                   currentQuestionIndex: 0,
-                })
-              }
+                });
+              }}
               className="inline-flex items-center gap-2 rounded-2xl bg-[#26890C] px-10 py-4 text-lg font-black shadow-xl hover:brightness-110 transition cursor-pointer"
             >
               <Play className="h-5 w-5 fill-current" />
@@ -636,13 +650,14 @@ export function HostRoomView({ roomId }: { roomId: Id<"rooms"> }) {
 
             <button
               type="button"
-              onClick={() =>
-                updateRoomState({
+              onClick={() => {
+                soundEngine.unlockAndSync("question", false);
+                void updateRoomState({
                   roomId: room._id,
                   status: "question",
                   currentQuestionIndex: room.currentQuestionIndex + 1,
-                })
-              }
+                });
+              }}
               className="inline-flex items-center gap-2 rounded-2xl bg-[#26890C] px-8 py-4 text-lg font-black shadow-xl hover:brightness-110 transition cursor-pointer"
             >
               다음 문제로 넘어가기

@@ -101,15 +101,51 @@ class SoundEngine {
   }
 
   public toggleBgm(activeBgm: Exclude<BgmType, null>, fast = false): void {
-    this.resume();
-    if (this.muted) {
+    const wasMuted = this.muted;
+    const wasSuspended = this.isSuspended();
+    if (wasMuted || wasSuspended) {
       this.setMuted(false);
-      this.startBgm(activeBgm, fast);
-    } else if (this.isSuspended()) {
-      this.startBgm(activeBgm, fast);
+      void this.resume().then(() => {
+        if (!this.bgmTimer || this.currentBgm !== activeBgm || this.fastMode !== fast) {
+          this.currentBgm = null;
+          this.startBgm(activeBgm, fast);
+        }
+        this.notifyState();
+      });
     } else {
       this.setMuted(true);
     }
+  }
+
+  public startLobbyBgm(): void {
+    this.startBgm('lobby', false);
+  }
+
+  public startQuizBgm(fast = false): void {
+    this.startBgm('quiz', fast);
+  }
+
+  /**
+   * Call inside any user gesture (click / pointerdown / keydown / "게임 시작")
+   * to guarantee AudioContext unlocks and the BGM matching current status plays immediately.
+   */
+  public unlockAndSync(status: string | null | undefined, fast = false): void {
+    const targetBgm: BgmType =
+      status === 'lobby' || status === 'waiting'
+        ? 'lobby'
+        : status === 'question'
+        ? 'quiz'
+        : null;
+
+    void this.resume().then(() => {
+      if (targetBgm) {
+        if (this.currentBgm !== targetBgm || this.fastMode !== fast || !this.bgmTimer) {
+          this.currentBgm = null;
+          this.startBgm(targetBgm, fast);
+        }
+      }
+      this.notifyState();
+    });
   }
 
   public setVolume(vol: number): void {
@@ -223,7 +259,15 @@ class SoundEngine {
 
   private startSequencer(type: Exclude<BgmType, null>, fast: boolean): void {
     if (this.bgmTimer) clearInterval(this.bgmTimer);
-    this.ensureContext();
+    const ctx = this.ensureContext();
+    if (ctx && ctx.state === 'suspended') {
+      ctx
+        .resume()
+        .then(() => {
+          this.notifyState();
+        })
+        .catch(() => {});
+    }
     this.notifyState();
 
     // Lobby: 4-bar upbeat C - G - Am - F progression (32 eighth-note steps)
